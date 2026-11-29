@@ -6,15 +6,17 @@ import type { CSSProperties, ReactNode } from 'react';
 export function CollapsibleSection({
   title,
   tone,
+  action,
   children,
 }: {
   title: string;
   tone?: string;
+  action?: 'match-commentary';
   children: ReactNode;
 }) {
   return (
     <details className="collapsible" style={tone ? ({ ['--pill-color']: tone } as CSSProperties) : undefined}>
-      <summary className="collapsible-toggle">
+      <summary data-ux-action={action} className="collapsible-toggle">
         <span>{title}</span>
         <span className="collapsible-caret" aria-hidden />
       </summary>

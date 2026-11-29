@@ -36,12 +36,12 @@ export default function YourTeams({ view = 'all' }: { view?: View }) {
           const label = competition ? `${team.name} · ${competition.shortName}` : team.name;
           return (
             <li className="your-teams-item" key={team.teamId}>
-              <Link href={teamFollowHref(team, locale)} prefetch={false}>{label}</Link>
+              <Link data-ux-action="followed-team-open" href={teamFollowHref(team, locale)} prefetch={false}>{label}</Link>
               <button
                 className="your-teams-remove"
                 type="button"
                 aria-label={t('follows.removeTeam', label)}
-                onClick={() => unfollowTeam(team.teamId)}
+                data-ux-action="team-unfollow" onClick={() => unfollowTeam(team.teamId)}
               >
                 <span aria-hidden="true">×</span>
               </button>

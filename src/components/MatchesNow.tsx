@@ -85,9 +85,9 @@ export default function MatchesNow({
 
   useEffect(() => {
     let alive = true;
-    async function poll() {
+    async function poll(signal: AbortSignal) {
       try {
-        const next = await fetchMatches(apiBase, range);
+        const next = await fetchMatches(apiBase, range, signal);
         if (!alive) return;
         setMatches(next);
         setNow(new Date());

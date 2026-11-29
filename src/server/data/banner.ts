@@ -1,5 +1,6 @@
 import type { Match } from './types';
 import type { CompetitionSeason } from './competitions';
+import { currentWeekRange } from './dateRange';
 import { dataStore, type DataStore } from './store';
 import { isSelectedDataStore, runDataOperation } from './sourceSelection';
 
@@ -18,7 +19,7 @@ export interface BannerFeed {
  * has to lead there as well as on a cup's bracket, and two copies of the
  * fallback rule below would drift the first time one of them changed.
  *
- * `getMatches` only sees the current Monday→Sunday week, which is right on a
+ * The scoreboard for the current Monday→Sunday week is right on a
  * matchday and wrong the rest of the time: a season whose next fixture falls
  * next week has fixtures, and an empty band says otherwise. Five of nine
  * competitions were in exactly that state — between them holding 132 scheduled
@@ -31,7 +32,7 @@ export async function getBannerFeed(rc: CompetitionSeason, store: DataStore = da
   try {
     return await runDataOperation(store, async (source) => {
       let matches: Match[] = [];
-      try { matches = await source.getMatches(rc); } catch (error) {
+      try { matches = await source.getFixtures(rc, currentWeekRange(new Date())); } catch (error) {
         if (isSelectedDataStore(source)) throw error;
       }
 

@@ -14,6 +14,7 @@ export function FollowTeamToggle({ team, label = team.name, following }: { team:
     <button
       className="follow-team-button"
       type="button"
+      data-ux-action={following ? 'team-unfollow' : 'team-follow'}
       aria-pressed={following}
       aria-label={following ? `${t('follows.following')} ${label}. ${t('follows.unfollowTeam', label)}` : t('follows.followTeam', label)}
       onClick={() => following ? unfollowTeam(team.teamId) : followTeam(team)}

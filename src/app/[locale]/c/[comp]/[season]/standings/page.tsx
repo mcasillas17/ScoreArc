@@ -4,10 +4,9 @@ import { isLocale } from '@/i18n/config';
 import { supportsResource } from '@/server/data/competitions';
 import { resolveResource } from '@/server/data/editionResources';
 import { dataStore } from '@/server/data/store';
-import { isSelectedDataStore, runDataOperation } from '@/server/data/sourceSelection';
+import { pageSection, runDataOperation } from '@/server/data/sourceSelection';
 import { loadLeadersWithSlugs } from '@/server/data/playerIndex';
 import { getBannerFeed } from '@/server/data/banner';
-import type { Group, StatLeader } from '@/server/data/types';
 import StandingsLive from '@/components/StandingsLive';
 import UpcomingBanner from '@/components/UpcomingBanner';
 import SiteFooter from '@/components/SiteFooter';
@@ -61,22 +60,14 @@ export default async function StandingsPage({ params }: { params: SeasonParams }
   const hasScores = supportsResource(rc.season, 'scores');
   const hasLeaders = supportsResource(rc.season, 'leaders');
   const { feed, groups, scorers, assists } = await runDataOperation(dataStore, async source => {
-    const feed = isLanding && current && hasScores ? await getBannerFeed(rc, source) : { matches: [], weekOnly: false };
-    let groups: Group[] = [];
-    let scorers: StatLeader[] = [];
-    let assists: StatLeader[] = [];
-    try {
-      groups = await source.getStandings(rc);
-    } catch (error) {
-      if (isSelectedDataStore(source)) throw error;
-      // ESPN-only mode preserves its existing empty-state degradation.
-    }
-    try {
-      if (hasLeaders) ({ scorers, assists } = await loadLeadersWithSlugs(rc, source));
-    } catch (error) {
-      if (isSelectedDataStore(source)) throw error;
-    }
-    return { feed, groups, scorers, assists };
+    const emptyFeed = { matches: [], weekOnly: false };
+    const emptyLeaders = { scorers: [], assists: [] };
+    const [feed, groups, leaders] = await Promise.all([
+      isLanding && current && hasScores ? getBannerFeed(rc, source) : emptyFeed,
+      pageSection(source, source.getStandings(rc), []),
+      hasLeaders ? pageSection(source, loadLeadersWithSlugs(rc, source), emptyLeaders) : emptyLeaders,
+    ]);
+    return { feed, groups, ...leaders };
   });
 
   // A single-cut league (Liga MX → Liguilla) or a multi-outcome one (the

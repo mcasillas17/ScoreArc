@@ -1,5 +1,6 @@
 'use client';
 
+import { espnThumbnail } from '@/lib/espnThumbnail';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Match, Team } from '@/server/data/types';
 import type { TeamStyle } from '@/server/data/competitions';
@@ -49,7 +50,7 @@ function TeamMark({ team, style }: { team: Team; style: TeamStyle }) {
     : (flagUrl(team.abbr) ?? team.crestUrl);
   return src ? (
     // eslint-disable-next-line @next/next/no-img-element
-    <img className="mw-crest" src={src} alt="" loading="lazy" referrerPolicy="no-referrer" />
+    <img className="mw-crest" src={espnThumbnail(src, 96)} alt="" loading="lazy" referrerPolicy="no-referrer" />
   ) : (
     <span className="mw-crest mw-crest--fallback" aria-hidden>{team.abbr}</span>
   );
@@ -110,17 +111,14 @@ export default function MatchWheel({
     return () => mq.removeEventListener('change', on);
   }, []);
 
-  // Poll the same feed the drum was rendered from, every 15s. Reused verbatim
-  // inherited from the retired ticker: weekOnly asks for this week WITH scorers
-  // and cards (detail=summary), otherwise the forward feed of what's
-  // scheduled. Telemetry stays under the 'upcoming' feed name — only the
-  // popup-open event below is renamed to the wheel's own surface.
+  // The banner already has the initial week or forward window. Its rows use
+  // scoreboard fields; opening a match loads the summary on demand.
   useEffect(() => {
     let on = true;
-    async function poll() {
+    async function poll(signal: AbortSignal) {
       try {
-        const query = weekOnly ? 'detail=summary' : 'state=scheduled&limit=12';
-        const res = await fetch(`${apiBase}/matches?${query}`, { cache: 'no-store' });
+        const query = weekOnly ? '' : '?state=scheduled&limit=12';
+        const res = await fetch(`${apiBase}/matches${query}`, { cache: 'no-store', signal });
         if (!on) return;
         if (res.ok) {
           const data = (await res.json()) as Match[];
@@ -151,15 +149,13 @@ export default function MatchWheel({
         }
       }
     }
-    poll();
     const stop = pollWhileVisible(poll, POLL_MS);
     return () => {
       on = false;
       stop();
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [apiBase, weekOnly]);
 
   // Ordering is pure (kickoff timestamps, not the reader's clock), so — unlike
   // the retired ticker's client-side week filter — it produces the same result on the

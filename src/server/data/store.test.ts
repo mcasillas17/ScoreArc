@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import type { SquadPlayer } from './types';
 import { currentWeekRange } from './dateRange';
 import { withHealthContext } from '@/lib/telemetry/http';
 import { createDataStore, parseShootout } from './store';
@@ -944,4 +945,41 @@ it('keeps tagged competition news separate from general news in a shared cache',
   const rc = resolveSeason('premier-league')!;
   expect((await store.getNews(rc)).map(a => a.id)).toEqual(['domestic', 'wrong']);
   expect((await store.getNews(rc, true)).map(a => a.id)).toEqual(['domestic']);
+});
+
+it('coalesces simultaneous cold roster reads per edition and team and retries after a failure', async () => {
+  const rc = resolveSeason('liga-mx')!;
+  const other = resolveSeason('premier-league')!;
+  const roster = vi.fn(async () => [] as SquadPlayer[]);
+  roster.mockRejectedValueOnce(new Error('roster unavailable'));
+  const store = createDataStore({ ...fakeDeps().deps, loadSquad: roster, propagateUnavailable: true });
+  const results = await Promise.allSettled([store.getSquad(rc, '222'), store.getSquad(rc, '222')]);
+  expect(results.map(result => result.status)).toEqual(['rejected', 'rejected']);
+  await Promise.all([store.getSquad(rc, '222'), store.getSquad(rc, '222'), store.getSquad(rc, '227'), store.getSquad(other, '222')]);
+  expect(roster).toHaveBeenCalledTimes(4);
+});
+
+it('allows a timed-out profile lookup to leave a roster that a directory still needs', async () => {
+  const rc = resolveSeason('liga-mx')!;
+  const cache = new TtlCache<unknown>();
+  cache.set(rc.competition.id + ':' + rc.season.id + ':edition-teams', [{ id: '222', name: 'Test' }], 60_000);
+  const controller = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
+  let finish!: (rows: SquadPlayer[]) => void;
+  const held = new Promise<SquadPlayer[]>(resolve => { finish = resolve; });
+  const loader = vi.fn(() => held);
+  const store = createDataStore({ cache, fetchJson: async () => { throw new Error('unavailable'); }, loadSquad: loader });
+  try {
+    const directory = store.getSquad(rc, '222');
+    const profile = store.getPlayer(rc, '99', '222');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(loader).toHaveBeenCalledOnce();
+    controller.abort();
+    await expect(profile).resolves.toBeNull();
+    finish([]);
+    await expect(directory).resolves.toEqual([]);
+  } finally {
+    finish([]);
+    timeout.mockRestore();
+  }
 });

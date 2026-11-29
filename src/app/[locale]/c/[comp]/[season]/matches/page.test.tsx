@@ -194,7 +194,7 @@ describe('MatchesPage default mode', () => {
     expect(html).toContain('Previous');
   });
 
-  it('honours an explicit ?view=calendar even when Now has content', async () => {
+  it('opens an explicit calendar without reading the live window', async () => {
     vi.spyOn(dataStore, 'getLiveWindow').mockResolvedValue([match('u', 'scheduled', inDays(3))]);
     const html = renderLocalized(
       await MatchesPage({
@@ -204,6 +204,7 @@ describe('MatchesPage default mode', () => {
     );
     expect(html).toContain('Previous');
     expect(html).not.toContain('Coming up');
+    expect(dataStore.getLiveWindow).not.toHaveBeenCalled();
   });
 
   it('honours an explicit ?view=now even when Now is empty', async () => {

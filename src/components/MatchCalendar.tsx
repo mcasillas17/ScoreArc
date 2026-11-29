@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Match } from '@/server/data/types';
 import type { TeamStyle } from '@/server/data/competitions';
 import { monthRange, shiftMonth } from '@/server/data/dateRange';
-import { trackFeedFailure, trackFeedRecovery } from '@/lib/telemetry/client';
+import { foregroundRead } from '@/lib/foregroundRead';
+import { timeInteraction, trackFeedFailure, trackFeedRecovery } from '@/lib/telemetry/client';
 import MatchDetailPopup from './MatchDetailPopup';
 import { useMatchDetails } from './useMatchDetails';
 import { fetchMatches } from './fetchMatches';
@@ -136,12 +137,14 @@ export default function MatchCalendar({
     }
 
     const controller = new AbortController();
+    const finish = timeInteraction('calendar-month', 'match-calendar', controller.signal);
     setLoadState(monthLoadStarted);
 
     async function loadMonth() {
       try {
-        const data = await fetchMatches(apiBase, range, controller.signal);
+        const data = await foregroundRead(controller.signal, signal => fetchMatches(apiBase, range, signal));
         if (controller.signal.aborted) return;
+        finish('success');
         setLoadState((state) => {
           const transition = monthLoadSucceeded(state, data, range);
           loadedRange.current = transition.loadedRange;
@@ -153,6 +156,7 @@ export default function MatchCalendar({
         }
       } catch (err) {
         if (controller.signal.aborted) return;
+        finish('error');
         setLoadState((state) => {
           const transition = monthLoadFailed(
             state,
@@ -193,16 +197,16 @@ export default function MatchCalendar({
   // scheduled time until someone reloaded. Older months are settled history
   // and are deliberately left alone.
   useEffect(() => {
-    if (!today || !live) return;
+    if (!today || !live || loadState.loading) return;
     const cursorHasToday =
       cursor.getFullYear() === today.getFullYear() && cursor.getMonth() === today.getMonth();
     if (!cursorHasToday) return;
 
     const range = monthRange(cursor);
     let alive = true;
-    async function refresh() {
+    async function refresh(signal: AbortSignal) {
       try {
-        const data = await fetchMatches(apiBase, range);
+        const data = await fetchMatches(apiBase, range, signal);
         if (!alive) return;
         setLoadState((state) => {
           const transition = monthLoadSucceeded(state, data, range);
@@ -218,6 +222,7 @@ export default function MatchCalendar({
           feedFailed.current = false;
         }
       } catch {
+        if (!alive) return;
         // A failed refresh keeps the month already on screen -- the month-load
         // effect owns the error surface and this one must not blank it -- but
         // it is still a feed failure and the dashboard needs to see it.
@@ -232,7 +237,7 @@ export default function MatchCalendar({
       alive = false;
       stop();
     };
-  }, [apiBase, cursor, today, live]);
+  }, [apiBase, cursor, today, live, loadState.loading]);
 
   const todayKey = today ? dayKey(today) : null;
   const cursorLabel = monthLabel(cursor, locale) ?? t('common.unavailable');
@@ -244,7 +249,7 @@ export default function MatchCalendar({
         <div className="mc-nav">
           <button
             type="button"
-            onClick={() => setCursor((date) => shiftMonth(date, -1))}
+            data-ux-action="calendar-prev" onClick={() => setCursor((date) => shiftMonth(date, -1))}
             disabled={!canGoBack}
             aria-label={t('calendar.previousMonth')}
           >
@@ -253,7 +258,7 @@ export default function MatchCalendar({
           <h2 className="mc-month">{cursorLabel}</h2>
           <button
             type="button"
-            onClick={() => setCursor((date) => shiftMonth(date, 1))}
+            data-ux-action="calendar-next" onClick={() => setCursor((date) => shiftMonth(date, 1))}
             disabled={!canGoForward}
             aria-label={t('calendar.nextMonth')}
           >

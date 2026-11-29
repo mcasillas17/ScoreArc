@@ -2,6 +2,7 @@
 
 import { usePathname } from 'next/navigation';
 import { useTranslations } from '@/i18n/I18nProvider';
+import { trackFeatureClick } from '@/lib/telemetry/client';
 import SectionTabs from './SectionTabs';
 import SiteNav, { accentStyle } from './SiteNav';
 
@@ -16,7 +17,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const t = useTranslations();
 
   return (
-    <div className="app-shell" style={accentStyle(pathname)}>
+    <div className="app-shell" onClickCapture={event => trackFeatureClick(event.target)} style={accentStyle(pathname)}>
       {/* The nav is first in the DOM on every page and carries fourteen or more
           focusable items. A
           keyboard or screen-reader user needs one keystroke past it. */}

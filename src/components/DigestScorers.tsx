@@ -45,7 +45,7 @@ export default function DigestScorers({ boards }: { boards: ScorerBoard[] }) {
           <button
             key={b.competition.id}
             type="button"
-            className="dg-pick"
+            data-ux-action="scorer-board" className="dg-pick"
             aria-pressed={b.competition.id === competition.id}
             title={b.competition.name}
             onClick={() => setSelected(b.competition.id)}

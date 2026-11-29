@@ -1,0 +1,316 @@
+# Where ScoreArc readers wait
+
+**Production baseline, November 22–28, 2026 UTC.** Player profiles accounted for 2,023 of the 2,446 recorded page views. Their p75 first byte took 2.57 s and their first content took 4.24 s across 147 observations each. The 8.60 s p75 largest paint comes from only three observations. Six interaction samples across the site are too few to establish platform-wide responsiveness.
+
+During a separate hour the frontend made 1,944 observed ESPN roster requests. Of those, 111 timed out, six returned 404, and 1,827 succeeded. Successful requests alone had a 3.14 s p95. Across outcomes the p95 was 19.43 s. An edition-wide roster lookup sits on the critical path for a cold player slug. These separate measurements identify an expensive dependency. Attributing a particular visitor’s delay to a particular request would require correlated evidence.
+
+## Browser experience
+
+Production Speed Insights, milliseconds except unitless CLS. Each cell gives the aggregate p75 **(number of observations of that metric)**. Device and route tables group the same events. A dash means no reported observations. Other registered routes have no field measurements in the window. Page views, timings and custom events have different collection conditions.
+
+| Route | TTFB | FCP | LCP | INP | CLS |
+| --- | --- | --- | --- | --- | --- |
+| `locale` | 627 (9) | 486 (8) | 1,782 (7) | 56 (1) | 0.062 (5) |
+| `edition` | 1,202 (5) | 1,316 (4) | 1,316 (4) | 64 (4) | 0.018 (7) |
+| `edition/matches` | 1,837 (12) | 2,452 (8) | 2,000 (4) | — | 0.101 (4) |
+| `edition/player/[playerSlug]` | 2,569 (147) | 4,236 (147) | 8,604 (3) | — | 0.01 (2) |
+| `edition/standings` | 1,997 (1) | 2,240 (1) | — | — | — |
+| `edition/team/[teamId]` | 2,064 (4) | 2,172 (4) | 2,188 (2) | 88 (1) | 0.116 (2) |
+| `locale/teams` | 1,487 (1) | 1,692 (1) | — | — | — |
+
+| Device type | TTFB | FCP | LCP | INP | CLS |
+| --- | --- | --- | --- | --- | --- |
+| desktop | 2,493 (170) | 4,164 (165) | 5,376 (13) | 64 (4) | 0.101 (13) |
+| mobile | 1,202 (9) | 1,316 (8) | 1,556 (7) | 104 (2) | 0.168 (7) |
+
+Google’s good p75 thresholds are LCP ≤2,500 ms, INP ≤200 ms and CLS ≤0.1. Desktop LCP exceeded 4 s with 13 samples. Mobile LCP was within the good range with seven. The larger FCP and TTFB samples give stronger evidence for prioritizing player profiles. [Web Vitals definitions and thresholds](https://web.dev/articles/vitals)
+
+A clean desktop Chrome profile, unthrottled CPU/network, one production reload with browser HTTP cache bypassed per page, produced the following results. CDN and origin caches could be warm.
+
+| Page | TTFB | LCP | Render delay after first byte | CLS |
+| --- | ---: | ---: | ---: | ---: |
+| English home | 225 ms | 1,017 ms | 793 ms | 0.07 |
+| Erling Haaland, Premier League | 181 ms | 272 ms | 92 ms | <0.01 |
+
+Chrome estimated 3 MB of potentially avoidable image bytes on that home load, with 0 ms modeled LCP savings from image delivery. Thirty loaded ESPN originals in the affected small-image slots totaled 2,168,925 bytes. Fetching the same 30 paths at the proposed CDN widths returned images totaling 221,453 bytes (89.8% fewer). This is a matched byte comparison. The trace also showed Cloudflare’s injected Insights script blocked by the site CSP. Vercel supplied the field data above. Large video stills from other hosts retain their original URLs.
+
+## Vercel pages and Next APIs
+
+Seven-day production function summaries across status codes, including automated traffic. Invocation counts come from Vercel Functions and page views from Web Analytics. Function TTFB starts at the origin. The browser also incurs connection, edge, download and render time. All times in ms. “edition” stands for the localized competition/season path. “API edition” stands for its /api equivalent.
+
+| Route | Invocations | Page views | First byte p50 | First byte p95 | Duration p50 | Duration p95 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `edition/player/[playerSlug]` | 48,180 | 2,023 | 283 | 1,168 | 285 | 1,220 |
+| `edition` | 25,578 | 19 | 19 | 40 | 9 | 34 |
+| `locale` | 9,002 | 11 | 19 | 58 | 8 | 93 |
+| `locale/teams` | 7,724 | 1 | 18 | 56 | 8 | 48 |
+| `locale/news` | 7,647 | 1 | 18 | 50 | 8 | 43 |
+| `edition/team/[teamId]` | 7,546 | 324 | 30 | 94 | 175 | 1,095 |
+| `edition/matches` | 5,738 | 38 | 20 | 148 | 9 | 140 |
+| `edition/standings` | 5,403 | 27 | 19 | 460 | 9 | 561 |
+| `edition/players` | 5,264 | 2 | 19 | 267 | 9 | 444 |
+| `edition/teams` | 5,003 | — | 19 | 52 | 9 | 45 |
+| `edition/news` | 2,767 | — | 19 | 69 | 9 | 61 |
+| `locale/[...rest]` | 766 | — | 28 | 87 | 18 | 76 |
+| `/api/og` | 240 | — | 633 | 3,279 | 632 | 2,875 |
+| `API edition/matches` | 154 | — | 22 | 959 | 15 | 773 |
+| `API edition/standings/form` | 60 | — | 539 | 1,701 | 548 | 1,450 |
+| `locale/competitions` | 32 | — | 46 | 151 | 34 | 141 |
+| `API edition/bracket` | 22 | — | 217 | 508 | 208 | 488 |
+| `API edition/player/[playerSlug]` | 5 | — | 1,950 | 2,317 | 1,938 | 2,191 |
+| `API edition/match/[id]` | 3 | — | 131 | 343 | 235 | 450 |
+| `API edition/standings` | 3 | — | 791 | 801 | 613 | 630 |
+| `API edition/top-assists` | 3 | — | 943 | 984 | 759 | 939 |
+| `API edition/top-scorers` | 3 | — | 947 | 991 | 811 | 830 |
+| `API edition/news` | 1 | — | 368 | 368 | 489 | 489 |
+| `locale/c/[comp]` | — | — | — | — | — | — |
+| `API edition/team/[teamId]` | — | — | — | — | — | — |
+
+The OG social image route had the highest API p95 with a substantial sample (2.88 s, 240 executions). It checks external assets, fetches a brand image, then streams a PNG. Standings form reached 1.45 s at p95. The player API had five executions, too few for a dependable release target.
+
+## Observed service and dependency timings
+
+Grafana/Loki HTTP measurements from November 28 23:00 through November 29 00:00 UTC. This bounded hour covers reader, ingester and frontend traffic. Counts and percentiles include every recorded outcome. Physical calls exclude cache hits served without I/O. Go reader measurements are inbound handler durations. Frontend-to-reader timings include transport and can represent comparison traffic. Ingestion runs independently of page rendering.
+
+| Service | Direction / peer | Endpoint | Calls | p50 ms | p95 ms |
+| --- | --- | --- | --- | --- | --- |
+| frontend | outbound / espn | `athlete` | 197 | 89 | 246 |
+| frontend | outbound / espn | `bio` | 197 | 122 | 256 |
+| frontend | outbound / espn | `eventlog` | 197 | 32 | 116 |
+| frontend | outbound / espn | `news` | 27 | 64 | 144 |
+| frontend | outbound / espn | `overview` | 13 | 106 | 186 |
+| frontend | outbound / espn | `player-lineup-entry` | 498 | 19 | 55 |
+| frontend | outbound / espn | `roster` | 1,944 | 183 | 19,431 |
+| frontend | outbound / espn | `schedule-results` | 220 | 84 | 241 |
+| frontend | outbound / espn | `schedule-upcoming` | 39 | 99 | 231 |
+| frontend | outbound / espn | `scoreboard` | 219 | 58 | 141 |
+| frontend | outbound / espn | `standings` | 131 | 74 | 244 |
+| frontend | outbound / espn | `statistics` | 44 | 76 | 133 |
+| frontend | outbound / espn | `summary` | 597 | 79 | 210 |
+| frontend | outbound / espn | `team` | 39 | 106 | 263 |
+| frontend | outbound / espn | `teams` | 8 | 72 | 292 |
+| frontend | outbound / reader | `/v1/competitions/{comp}/{season}/bracket` | 1 | 22 | 22 |
+| frontend | outbound / reader | `/v1/competitions/{comp}/{season}/identities` | 7 | 18 | 23 |
+| frontend | outbound / reader | `/v1/competitions/{comp}/{season}/matches` | 2 | 30 | 40 |
+| frontend | outbound / reader | `/v1/competitions/{comp}/{season}/players/{playerId}` | 3 | 34 | 38 |
+| frontend | outbound / reader | `/v1/competitions/{comp}/{season}/teams` | 4 | 49 | 97 |
+| frontend | outbound / reader | `/v1/competitions/{comp}/{season}/teams/{teamId}/squad` | 117 | 31 | 96 |
+| ingester | outbound / espn | `bio` | 95 | 55 | 183 |
+| ingester | outbound / espn | `odds` | 171 | 4 | 14 |
+| ingester | outbound / espn | `officials` | 1 | 8 | 8 |
+| ingester | outbound / espn | `plays` | 2 | 8 | 9 |
+| ingester | outbound / espn | `roster` | 40 | 110 | 770 |
+| ingester | outbound / espn | `scoreboard` | 7,857 | 48 | 184 |
+| ingester | outbound / espn | `standings` | 181 | 74 | 372 |
+| ingester | outbound / espn | `statistics` | 181 | 76 | 340 |
+| ingester | outbound / espn | `summary` | 212 | 44 | 200 |
+| reader | inbound / self | `/healthz` | 240 | 3 | 4 |
+| reader | inbound / self | `/v1/competitions/{comp}/{season}/bracket` | 1 | 12 | 12 |
+| reader | inbound / self | `/v1/competitions/{comp}/{season}/identities` | 9 | 9 | 12 |
+| reader | inbound / self | `/v1/competitions/{comp}/{season}/matches` | 182 | 27 | 73 |
+| reader | inbound / self | `/v1/competitions/{comp}/{season}/players/{playerId}` | 4 | 30 | 33 |
+| reader | inbound / self | `/v1/competitions/{comp}/{season}/teams` | 4 | 12 | 16 |
+| reader | inbound / self | `/v1/competitions/{comp}/{season}/teams/{teamId}/squad` | 119 | 20 | 61 |
+
+## Public route spot checks
+
+One sequential compressed GET per entry from the audit workstation on November 29 around 08:28 UTC. Independent connections include DNS, TCP, TLS and the public edge. Redirect responses are measured at the first hop. These are individual observations. PL/season stands for premier-league/2026-27. The knockout bracket uses World Cup 2026.
+
+
+### Website
+
+| Request | Status | First byte ms | Complete ms | Cloudflare / Vercel cache |
+| --- | --- | --- | --- | --- |
+| `/en` | 200 | 447 | 1684 | DYNAMIC/MISS |
+| `/en/news` | 200 | 486 | 533 | DYNAMIC/MISS |
+| `/en/teams` | 200 | 976 | 1118 | DYNAMIC/MISS |
+| `/en/competitions` | 200 | 386 | 388 | DYNAMIC/MISS |
+| `/en/c/premier-league` | 307 | 263 | 265 | DYNAMIC/MISS |
+| `/en/c/PL/season` | 307 | 226 | 236 | DYNAMIC/MISS |
+| `/en/c/PL/season/matches` | 200 | 336 | 338 | DYNAMIC/MISS |
+| `/en/c/PL/season/matches?view=calendar` | 200 | 323 | 328 | DYNAMIC/MISS |
+| `/en/c/PL/season/standings` | 200 | 582 | 598 | DYNAMIC/MISS |
+| `/en/c/PL/season/news` | 200 | 211 | 215 | DYNAMIC/MISS |
+| `/en/c/PL/season/teams` | 200 | 269 | 270 | DYNAMIC/MISS |
+| `/en/c/PL/season/players` | 200 | 262 | 289 | DYNAMIC/MISS |
+| `/en/c/PL/season/player/erling-haaland` | 200 | 497 | 500 | DYNAMIC/MISS |
+| `/en/c/PL/season/team/eng-manchester-city` | 200 | 242 | 327 | DYNAMIC/MISS |
+| `/en/c/world-cup/2026` | 200 | 426 | 450 | DYNAMIC/MISS |
+
+### Next API under /api
+
+| Request | Status | First byte ms | Complete ms | Cloudflare / Vercel cache |
+| --- | --- | --- | --- | --- |
+| `/PL/season/matches` | 200 | 290 | 291 | DYNAMIC/MISS |
+| `/PL/season/matches?detail=summary` | 200 | 413 | 414 | DYNAMIC/MISS |
+| `/PL/season/match/401879237` | 200 | 200 | 201 | DYNAMIC/MISS |
+| `/PL/season/standings` | 200 | 264 | 265 | DYNAMIC/MISS |
+| `/PL/season/standings/form` | 200 | 352 | 354 | DYNAMIC/MISS |
+| `/PL/season/news` | 200 | 207 | 207 | DYNAMIC/MISS |
+| `/PL/season/top-scorers` | 200 | 105 | 106 | DYNAMIC/HIT |
+| `/PL/season/top-assists` | 200 | 203 | 204 | DYNAMIC/MISS |
+| `/PL/season/player/erling-haaland` | 200 | 361 | 362 | DYNAMIC/MISS |
+| `/world-cup/2026/bracket` | 200 | 247 | 255 | DYNAMIC/MISS |
+| `/og (published player card)` | 200 | 3562 | 4062 | DYNAMIC/MISS |
+| `/PL/season/team/eng-manchester-city` | 200 | 301 | 304 | DYNAMIC/MISS |
+
+### Go reader
+
+| Request | Status | First byte ms | Complete ms | Cloudflare / Vercel cache |
+| --- | --- | --- | --- | --- |
+| `/v1/competitions/PL/season/matches` | 200 | 239 | 239 | — |
+| `/v1/competitions/PL/season/calendar` | 200 | 217 | 218 | — |
+| `/v1/competitions/PL/season/standings` | 200 | 308 | 309 | — |
+| `/v1/competitions/PL/season/top-scorers` | 200 | 199 | 200 | — |
+| `/v1/competitions/PL/season/leaders` | 200 | 320 | 321 | — |
+| `/v1/competitions/PL/season/teams` | 200 | 200 | 200 | — |
+| `/v1/competitions/PL/season/teams/eng-manchester-city` | 200 | 338 | 386 | — |
+| `/v1/competitions/PL/season/teams/eng-manchester-city/squad` | 200 | 277 | 279 | — |
+| `/healthz` | 200 | 234 | 237 | — |
+| `/v1/competitions/world-cup/2026/bracket` | 200 | 217 | 220 | — |
+| `/v1/competitions/premier-league/news` | 502 | 374 | 374 | — |
+| `/v1/matches/01a00e9b-2692-7acd-b476-d7c5ee7ab6af` | 200 | 234 | 235 | — |
+| `/v1/matches/01a00e9b-2692-7acd-b476-d7c5ee7ab6af/box-score` | 200 | 213 | 222 | — |
+| `/v1/competitions/PL/season/identities?kind=player&from=espn&ids=253989` | 200 | 216 | 217 | — |
+| `/v1/competitions/PL/season/players/01a00e9a-5fe4-7b69-aa0d-f737391c2d51` | 200 | 293 | 294 | — |
+
+Two valid calls to the Go reader’s Premier League news endpoint returned 502 in 374 and 229 ms. The website news API returned 200 in 207 ms. The public error identified an upstream failure. Treat this as a reader availability finding. The published OG query contained a signature and is omitted.
+
+## Recorded feature use
+
+| Existing event | Events in baseline |
+| --- | --- |
+| Competition opened | 11 |
+| Section opened | 4 |
+| Nav toggled | 2 |
+| API request failed | 1 |
+| News article opened | 1 |
+| standings_leaders_players | 1 |
+
+A missing event can mean an unused feature, an uninstrumented control, or a blocked beacon. After release use foreground timing buckets and outcomes with the action counts.
+
+### Browser telemetry and controls
+
+Both locales mount Vercel Web Analytics and Speed Insights at the root. Pageviews cover home, competition and season landings, directories, team/player profiles, matches, standings, and news. Speed Insights owns navigation, paint, layout shift and interaction-to-next-paint measurements. Its installed Next SDK enables soft-navigation reporting by default. A page's INP can be fast while its match dialog spends seconds loading data. Use the new **Interaction response** event for those foreground requests.
+
+| Feature family | Existing baseline | Added in this branch |
+| --- | --- | --- |
+| Site nav, sections, competition rail/wheel, digest links | Section opened, Competition opened, Nav toggled and destination pageviews. Existing section labels can be localized. | Wheel opened, dial turned (once per mounted dial), directory letter activated, season link, language button and collection All/Women/Men controls. |
+| Team/player directories and profiles | Entity pageviews show which profiles opened. Search and in-place controls were invisible. | Team/player search starts (one per empty-to-nonempty edit sequence), competition filter, player team-group disclosure, squad sorting, game-log disclosure, team-performance comparison. |
+| Follows | Follows remain in the browser. There was no measure of button use. | Follow, unfollow (including home remove), open a followed team. Event properties contain only the action label. |
+| Home and standings | Digest navigation, standings leader-to-players link, standings/leader/form feed failure and recovery. | Scorer-board selector and goals/assists switches. Opening a form badge is already a match-detail open. |
+| Matches | Match details opened / unavailable; matches-now, calendar and upcoming feed failure/recovery. | Now/calendar links, previous/next month, foreground read timing for a navigated month. SSR seed, background refresh and already-loaded restores do not count as timed foreground reads. |
+| Match dialog | Opens by surface: bracket, digest, match-calendar, match-wheel, matches-now, player-game-log, standings-form, team-page. Reads occur only on editions with summaries. | Foreground summary timing, summary/stats/lineups tab choice via pointer or arrow keys, commentary disclosure and highlight play request. Native media controls, dismissals and focus trap are outside feature conversion. |
+| Tournament bracket | Bracket and open live summary feed failure/recovery, shared detail opens. | Live/predict mode, winning pick, tie scorecard, edited score field when leaving it, share intent, reset, zoom in/out/reset, pinch and pan. No predicted team, score, share code or target URL in properties. |
+| News and route fallback | News article opened with surface, news feed failure/recovery and destination pageviews. | Retry button on the route error screen. A successful external article load, completed share on X, and eventual video playback are outside the observed event boundary. |
+
+**Feature used** in Vercel Analytics has a finite action label. Only author-annotated click targets are observed, with additional explicit interaction handlers for keyboard tab selection, search starts, gestures and predictions. Scrolling, pointer samples, passive views, automatic bracket selection and background polls do not generate feature events. Ordinary internal links continue to use destination pageviews. Both browser SDKs remove application query parameters and fragments from the event URL. Web Analytics preserves the five standard UTM campaign fields for acquisition reports.
+
+**Interaction response** records foreground request start to JSON-ready, failure or view cancellation, with action (match-summary/calendar-month), existing surface, outcome (success/error/cancelled) and elapsed bucket (under 250 ms, 250–999 ms, 1–<2.5 s, 2.5–<5 s, 5 s and over). Fetch or body timeout at 30 s produces error; close, navigation or replacement produces cancelled. The first visible popup shell and React's final paint are separate boundaries. Chart counts per outcome and bucket by action/surface; keep cancelled samples visible so abandoning a slow view does not improve the apparent success distribution.
+
+### Browser clocks, repeated reads and severity
+
+| Surface | Timing rule | Evidence and change |
+| --- | --- | --- |
+| Weekly competition match wheel | 15 s while visible; upcoming fallback uses scheduled limit 12 | Before, hydration immediately repeated the server-rendered read and every weekly refresh requested per-match summaries. The wheel uses time, teams, state and scoreboard fields, and fetches the full summary when opened. The branch removes the duplicate read and switches the weekly endpoint to its scoreboard-only variant. The initial render and later polls use the same scoreboard. A finished match whose only penalty evidence is in the separate summary displays the scoreboard’s final status until opened. |
+| Bracket | 10 s when poll-enabled, unfinished and active. Open live summary refreshes every 15 s. | Open summary used an unconditional interval in hidden tabs; it now uses the common visible scheduler, starts after initial detail settles and cancels work on close. |
+| Matches Now and current-month calendar | 30 s visible. Historical months never poll. | Navigating a month and loading an open match each has a bounded foreground read; the current month waits for navigation loading to finish before background refresh. |
+| Standings and two leaders (when supported) | 30 s visible. Standings form is optional and request-coalesced separately, with 5 min idle, 150 s settle, 60 s first retry and up to 5 min backoff, 30 s timeout. | Existing standings controls and refresh policy remain. A late network response no longer races another interval/visibility read on the same surface. |
+| News | 150 s visible | Shares coalescing and cancellation. |
+| Every live polling loop above | A visible-tab return requests a refresh; 30 s deadline per background read, abort on cleanup. | In a deterministic test, one blocked callback plus foregrounding and three interval ticks caused **5 reads before, 1 after**. Tests cover recovery after deadline, cleanup and resumption. This is a request-count result, not an observed field percentile. |
+| Visual clocks | Bracket simulation 2 s per level, wheel goal flash 1.2 s, wheel row entrance stagger 16 ms capped at 200 ms, and season playhead transition 550 ms. | These are deliberate visual durations; none govern API response. |
+
+Historical data cannot answer how often old visitors abandoned a slow calendar read, which already-open dialog tab they chose, or whether a share intent completed. Compare field cohorts after release, including sample counts and device/route splits. Raw millisecond percentiles cannot be reconstructed from these UX buckets. Native platform or user outcomes (completed share, text of searches, which team a user follows) are deliberately excluded.
+## Page response inventory
+
+Both locales use the same route handlers and data policies. All data pages render at request time; the DataStore caches individual feeds. Measurements of a streamed page’s first byte, its visually largest content, and its final byte can differ materially.
+
+| Localized route after the locale prefix | Critical data path and remaining work |
+| --- | --- |
+| / | Match window workers (2), leaderboard worker (1), and news worker (1) share four slots. HTML streams sections behind Suspense. All eligible competitions must return or fail before the corresponding section resolves. In a selected reader operation, sports sections share the source decision and deadline. |
+| /competitions, /c/{comp}, unmatched routes | Local registry/filter/sort, current edition redirect or localized 404. Zero sports upstream reads. Bare league editions also redirect to their eligible landing section before any provider call. |
+| /teams | Current edition membership for all eligible competitions, merged by canonical team ID. Four continuously occupied slots replace fixed waves of four, preserving order and error policy. |
+| /news | Up to four competition news feeds at a time. Directory groups and sorts after those feeds settle, so the slowest feed still affects first content. Home reserves one slot for news. ESPN news cache TTL is 90 s. |
+| /c/{comp}/{season} | Bracket or projected/derived tables and the current edition banner. Previously the banner blocked the bracket, which blocked any derived tables. Now independent reads start together inside the same source attempt. Archive and capability gates suppress unnecessary feeds. |
+| …/standings | Table, optional league landing banner and eligible leaders start together. Leaders still wait for identity enrichment where supported. Both landing pages use the 10 s weekly scoreboard cache instead of fetching every match summary merely to draw a row. The forward feed is only requested if the week has no scheduled match. Full details remain available when a row is opened. |
+| …/matches | Explicit Calendar loads only the month, avoiding the unused live-window read. A current default visit needs the live window to choose a populated Now view or fall back to Calendar. Archives only load a month. Live Now reads have a 15 s cache TTL. |
+| …/news | One news feed, server-rendered initially, then a 150 s refresh for a visible news list. |
+| …/teams | One edition membership operation. Selection may require standings or match history depending on edition. |
+| …/team/{team} | Profile, schedule and squad. Page and metadata share one request-scoped operation. An empty squad skips the edition-wide player index. When populated, only the team’s player slugs pass to its client table. Existing localized loading UI covers navigation while reads complete. |
+| …/players | Entrants and all rosters before rendering the searchable list, with at most four roster reads at once. Unsupported historical directories skip I/O and explain coverage. |
+| …/player/{slug} | Request-memoized page/metadata resolve the edition slug, including disambiguation across every entrant, before fetching a profile, game log and career. The roster worker pool removes head-of-line blocking at boundaries of four; source scope, partial-coverage handling and limits stay in place. Slow underlying roster or profile calls can still dominate. |
+
+## Controlled before and after
+
+Five runs of the actual async page entry and renderToStaticMarkup (including its components, locale provider and DataStore orchestration) with the same deterministic I/O delays. Each run asserted that the expected HTML rendered. Measurements exclude HTTP, hydration and CDN. Baseline was c41af61; the modified code ran on the same workstation with the same Node/Vitest installation. Times below are milliseconds; each list is execution order, median in parentheses.
+
+| Page | Setup | Baseline | PR |
+| --- | --- | --- | --- |
+| Premier League player | 20 entrants, one player each. Squads 0, 4, 8, 12 and 16 take 100 ms, remaining 15 take 10 ms, profile takes 40 ms. Exactly 20 squad reads each run. | 559, 550, 548, 547, 548 (548) | 269, 266, 266, 266, 266 (266) |
+| Premier League standings | Weekly scoreboard, standings and leaders each take 80 ms. Empty rows avoid optional enrichment. | 245, 243, 244, 244, 245 (244) | 85, 83, 83, 83, 83 (83) |
+| Liga MX bracket | Weekly scoreboard and bracket each take 80 ms. | 164, 164, 163, 163, 163 (163) | 84, 82, 82, 82, 83 (82) |
+| Premier League explicit Calendar | Live window and monthly scoreboard each take 80 ms when requested. | 174, 163, 162, 162, 163 (163) | 105, 82, 82, 82, 82 (82) |
+
+The input delays isolate redundant work and scheduling. The 266 ms player render measures resolving a public slug through all 20 simulated team rosters and rendering the profile HTML. Production outcomes require a post-release field window with traffic and sample counts. Useful regressions to detect are extra summary requests per weekly banner, increased concurrent calls beyond four in a roster operation, missing links or a different result when the reader falls back to ESPN.
+
+## Next.js HTTP routes and provider reads
+
+All 11 GET handlers go through `observeApiRoute`. The `scorearc_http` inbound event measures GET/automatic HEAD through handler completion for JSON and through final stream read, late failure or cancellation for OG. It records a bounded logical endpoint, method, status, outcome, duration and correlation ID. `SCOREARC_HTTP_TELEMETRY=1` or active comparison telemetry enables these logs. Outbound `scorearc_http` measures ESPN/reader fetch and body processing, including the wire outcome (headers alone do not establish success). SSR can generate outbound events without an inbound API event. The Grafana HTTP-health dashboard groups p95 by service, direction, dependency, method and endpoint across outcomes; filter by success or failure when comparing. Cached responses served at Vercel never invoke the handler. The PR adds a fixed `Server-Timing: app;dur=<ms>` on successful and error responses with either logging configuration, for same-origin browser Resource Timing and curl. It measures origin response-ready time. A CDN hit can replay the original timing header. Pair it with the edge cache status and client elapsed time. For OG, PNG streaming and network delivery continue beyond the header.
+
+| Next path (under /api/COMP/SEASON except OG) | What can block the response on an ESPN cache miss | Mapped in-process TTL |
+| --- | --- | --- |
+| matches | Calendar or current-week scoreboard reads, requested period split into provider months. detail=summary adds one summary per retained match with at most four in flight. state=scheduled reads the 28-day forward window without summaries. Home/Now has a separate seven-days-back/14-days-forward window. | Plain current week 10s (all callers, implicit or explicit range), other explicit plain windows 120s, home/Now 15s, enriched 10s, forward 60s. |
+| match/ID | One summary plus optional whole-edition player slug resolution when a scorer/lineup entry has an athlete ID. ESPN link enrichment has an 800ms budget. Opening a popup is distinct from enriching all matches in a list. | Summary 12s; roster below. |
+| standings | Provider table or configured derived tables; competition-specific edition validation. | 60s. |
+| standings/form | Table then enough consecutive scoreboard windows for each team's last five; later-phase leagues may need the whole season. Simultaneous reads for an edition share a result. | Shared in-flight request with 25s deadline, underlying tables/windows retain their TTLs. |
+| bracket | Monthly scoreboard range or current scoreboard then optional standings for playoff projection. | 8s. |
+| top-scorers, top-assists | Shared statistics payload for both boards; a board with a linkable ID joins the edition roster index. | Statistics and edition membership 60s. Mapped squad 300s in process plus the Next persistent cache revalidating at 300s. |
+| team/ID | Checked edition membership where required, then profile, roster, completed and upcoming schedules in parallel; potentially a verified standings read. | Team 120s when cacheable; squad/membership as above. |
+| player/SLUG | Edition members then **every** entrant’s roster to resolve a unique slug; only then is the profile loaded. Current profiles have a shared 4s enrichment budget, including membership/identity/bio up to 2s each, overview up to 1.5s and game log up to 3s. Archived profiles use verified edition rosters. | Current player 120s, mapped squad 300s. |
+| news | One competition-specific attributed/general feed. | 90s. |
+| /api/og | Up to three parallel asset reads/checks on a champion card, two on a subject or competition card, 1.5s each; image render/stream follows. | Successful ImageResponse uses its framework cache policy; errors use no-store. |
+
+Next JSON responses use CDN max-age/stale-while-revalidate of 10s/30s for live routes (matches, summary, bracket) and 60s/300s for standard routes. Archived editions use 1h/24h and errors use no-store. These are cache policies, not latency measurements. The in-process LRU has 500 entries. Scoreboard reads have a shared 15s clock across sequential months, a 4MiB per-response/16MiB aggregate cap, and enriched scoreboard+summary reads share a 15s clock. The PR extends a 15s dependency clock to previously unbounded default ESPN reads, including body consumption; shorter explicit budgets stay in effect. Selected reader mode allows a 5s first attempt within a 25s whole-operation budget shared with ESPN fallback (4 wire slots, 128 requests, 4MiB per response/32MiB overall). Compare mode also emits logical operation total duration, paired ESPN/reader durations, failures and decisions. Regular Vercel Analytics API failure events are deduplicated per endpoint/status/edition/minute and are unsuitable as a request count.
+
+The PR removes waiting for the slowest of four before admitting more directory/summary work. It preserves the four-call cap, input order, failure handling and source isolation. In a controlled eight-team test with 100ms responses for teams 1 and 8 and 1ms for the other six, the previous implementation starts four rosters by 4ms; the revised implementation starts all eight by then (peak concurrency four). The old critical path is 200ms and the revised one is 102ms on that schedule. When no athlete is identified the match/leaderboard no longer fetches membership or rosters, while preserving null links. After the popup’s optional 800ms link window closes it stops scheduling remaining squads. Simultaneous same-instance requests for the same edition/team/UTC roster-date share a cold persistent-loader promise. Rejection evicts it immediately; caller cancellation leaves other waiters’ reads intact. Isolated reader/fallback requests keep their own budget. A cold 20-team directory still potentially needs 20 squads: scheduling and deduplication do not remove provider tail latency.
+
+## Go reader and ingestion
+
+The reader serves /healthz plus 14 public /v1 handler templates. The edition routes cover matches, identities, calendar, standings, bracket, top-scorers, leaders, teams, team, squad and player. Other routes cover competition news, match summary and box score. Request middleware covers normal, denied, unmatched and cancelled requests and logs elapsed milliseconds, bytes and status. The ordinary access log skips successful health probes; the HTTP-health log records route-template timings and outcomes for the Grafana endpoint p95 panel. Read-only PostgreSQL work, queue wait and serialization all contribute to the reader duration. There is no per-query or separate connection-pool wait timer in these HTTP events. Reader v1 request contexts have a 10s deadline; the admission queue waits up to 500ms, then responds 503 with Retry-After 1. The HTTP server uses 5s header read, 10s read, 30s write and 60s idle limits. Reader cache-control varies by endpoint: matches/calendar/bracket 10s live or 60s otherwise, team 120s, squad 300s, summary/box score 30s, table/leaders/membership/player/news 60s. Full-season privileged match responses, identities, errors and certain partial profile responses have no-store policies.
+
+The ingester measures cycle duration and sleep time; 20s live vs 5min slow polling is a freshness cadence. Fast/slow cycles have 18s/4m30s deadlines. ESPN client defaults to up to three attempts, 15s per HTTP call and 250ms initial exponential backoff; a scoreboard window has a 45s budget. HTTP-health outbound events record each external attempt including dependency, status, outcome, duration and known bytes. These clocks describe future reader freshness and dependency health; the ESPN-default website does not wait for a Go ingestion cycle on a live user request.
+
+Sources within the repo: src/lib/telemetry/{inbound,http,server}.ts, src/app/api/errorResponse.ts, src/server/data/{store,cache,scoreboardWindow,standingsForm,playerIndex,sourceSelection,readerTransport,readerComparison}.ts, backend/reader/{server,main,observability,handlers}.go, backend/ingester/{main,schedule}.go, backend/shared/{httphealth,espn,source}/, infra/grafana/dashboards/scorearc-http-health.json.
+
+## Repeating the measurements
+
+Use Vercel CLI with read access to the ScoreArc project. The examples reproduce the baseline window. Use a fresh, equal-length production window after release, ideally filtered by deployment when old and new revisions overlap. Read the aggregate `summary` in the JSON. Computing the median of daily percentiles gives a different statistic.
+
+```sh
+window=(--project score-arc --environment production --since 2026-11-22T00:00:00Z --until 2026-11-29T00:00:00Z --granularity 1d --limit 100 --json)
+vercel metrics vercel.speed_insights.fcp_ms --aggregation p75 --group-by route "${window[@]}"
+vercel metrics vercel.speed_insights.fcp_ms --aggregation count --group-by route "${window[@]}"
+vercel metrics vercel.function_invocation.function_duration_ms --aggregation p95 --group-by route "${window[@]}"
+vercel metrics vercel.function_invocation.count --aggregation count --group-by route "${window[@]}"
+vercel metrics vercel.analytics.event.count --aggregation count --group-by eventName "${window[@]}"
+```
+
+Repeat the first pair for ttfb_ms, lcp_ms, inp_ms and cls. Group by deviceType for the device split. Use Web Analytics custom event properties to group Interaction response by action, surface, outcome and elapsed. Compare successful, failed and cancelled reads with their counts. Speed Insights records supported navigations and paints. The foreground timers end at body parsing or failure, before React paints the final result. [Vercel metrics CLI](https://vercel.com/docs/cli/metrics)
+
+For the physical service inventory, use the following instant LogQL queries with the evaluation time set to 2026-11-29 00:00 UTC. Replace 0.95 with 0.50 for the median. Use the same interval and filters when comparing. The HTTP-health dashboard has the corresponding time series. [ScoreArc HTTP health](https://grafana.scorearc.futbol/d/scorearc-http-health)
+
+```logql
+sum by (service, direction, dependency, endpoint) (count_over_time({job="scorearc", event="scorearc_http"} | json direction, dependency, endpoint | __error__="" [1h]))
+quantile_over_time(0.95, {job="scorearc", event="scorearc_http"} | json direction, dependency, endpoint, durationMs | unwrap durationMs | __error__="" [1h]) by (service, direction, dependency, endpoint)
+```
+
+To check user-facing API delivery, curl a normal published URL and record status, cache status, Server-Timing, first byte and full body together. Use a published signed share URL for OG. Confirm the response is a complete PNG. To compare image bytes, take loaded .dg-crest, .cm-mark, .dg-nwimg, .mw-crest and .mc-crest sources on the same home snapshot, deduplicate and compare successful CDN responses at the same supported paths.
+
+## What to check after release
+
+1. Start with player FCP and browser TTFB, then player/team origin p95, roster call volume and timeouts. Compare like devices, editions, cache states and traffic volumes. The new worker scheduling preserves a full-edition roster lookup for identity collisions, so one very slow roster can still dominate.
+2. Compare match-summary and calendar-month success, error and cancellation counts by elapsed bucket. Review slow or abandoned reads alongside the matching origin and provider durations. The previous release has no foreground completion series for this comparison.
+3. Review standings-form and share-card p95 separately. Subject cards now skip the unrelated competition-logo probe, and competition cards skip crest probes they cannot display. Rendering and streaming still contribute to OG time.
+4. Recheck the reader news upstream failure before routing additional traffic there. The existing reader logs identify the endpoint. A database/query-level breakdown would require additional tracing if the reader itself becomes a bottleneck.
+
+Post-release p75/p95 and new feature usage require new traffic on a released revision. The controlled comparisons above quantify effects observed before merge.

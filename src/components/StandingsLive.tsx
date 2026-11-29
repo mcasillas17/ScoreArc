@@ -86,9 +86,9 @@ export default function StandingsLive({ live = true, hasLeaders = true, hasScore
     ];
 
     const activeFeeds = hasLeaders ? feeds : feeds.slice(0, 1);
-    async function poll() {
+    async function poll(signal: AbortSignal) {
       const responses = await Promise.allSettled(
-        activeFeeds.map((f) => fetch(`${apiBase}/${f.name}`, { cache: 'no-store' })),
+        activeFeeds.map((f) => fetch(`${apiBase}/${f.name}`, { cache: 'no-store', signal })),
       );
       if (!mounted) return;
       responses.forEach((result, i) => {

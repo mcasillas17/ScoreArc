@@ -37,6 +37,7 @@ describe('API request health', () => {
       const { GET } = routeModule;
       const request = new NextRequest('https://private-host.example/api/private-path?compId=private-input');
       const response = await GET(request, { params });
+      expect(response.headers.get('server-timing'), route).toMatch(/^app;dur=\d+$/);
       await response.arrayBuffer();
       const inbound = healthEvents().filter(e => e.direction === 'inbound' && e.endpoint === endpoint);
       expect(inbound, route).toHaveLength(1);
@@ -46,6 +47,21 @@ describe('API request health', () => {
       else expect(inbound[0].appError).toBe('NOT_FOUND');
       expect(JSON.stringify(inbound[0])).not.toContain('private-');
     }
+  });
+
+  it.each([true, false])('exposes handler duration before streaming while preserving existing timing and caching (logging %s)', async enabled => {
+    vi.stubEnv('SCOREARC_HTTP_TELEMETRY', enabled ? '1' : undefined);
+    vi.stubEnv('SCOREARC_DATA_SOURCE', 'espn');
+    const { observeApiRoute } = await import('@/lib/telemetry/inbound');
+    const GET = observeApiRoute('og', async () => new Response('png', { headers: {
+      'Cache-Control': 'public', 'Server-Timing': 'asset;dur=2',
+    } }));
+    const response = await GET(new Request('https://example.test/api/og'));
+    expect(response.headers.get('Server-Timing')).toMatch(/^asset;dur=2, app;dur=\d+$/);
+    expect(response.headers.get('Cache-Control')).toBe('public');
+    expect(healthEvents()).toHaveLength(0);
+    expect(await response.text()).toBe('png');
+    expect(healthEvents()).toHaveLength(enabled ? 1 : 0);
   });
 
   it('preserves 400, 502, and cancellation with their original response codes', async () => {
@@ -200,10 +216,9 @@ it('joins asset probes to the OG request and retains only bounded labels and out
   await (await GET(new NextRequest(url))).arrayBuffer();
   const events = healthEvents();
   expect(events.filter(e => e.direction === 'inbound')).toHaveLength(1);
-  expect(events.filter(e => e.direction === 'outbound')).toHaveLength(4);
+  expect(events.filter(e => e.direction === 'outbound')).toHaveLength(3);
   expect(events).toEqual(expect.arrayContaining([
     expect.objectContaining({ endpoint: 'og-crest', dependency: 'espn_cdn', method: 'HEAD', status: 404, outcome: 'http_error' }),
-    expect.objectContaining({ endpoint: 'og-logo', dependency: 'espn_cdn', method: 'HEAD', status: 200, outcome: 'success' }),
     expect.objectContaining({ endpoint: 'og-flag', method: 'HEAD', status: 200, outcome: 'success' }),
     expect.objectContaining({ endpoint: 'og-mark', dependency: 'site_asset', method: 'GET', status: 200, outcome: 'body' }),
   ]));
@@ -218,7 +233,7 @@ it('reports allowed image redirects per host and refuses redirects from the loca
     if (target.includes('brand/')) return new Response(null, { status: 307, headers: { location: 'https://unknown.test/image.png' } });
     return new Response(null);
   });
-  const url = 'https://example.test/api/og?compId=world-cup&crest=https://a.espncdn.com/private-crest';
+  const url = 'https://example.test/api/og?compId=world-cup&subject=Player&crest=https://a.espncdn.com/private-crest';
   await (await GET(new NextRequest(url))).arrayBuffer();
   expect(healthEvents().filter(e => e.endpoint === 'og-crest').map(e => [e.dependency,e.status,e.outcome])).toEqual([
     ['espn_cdn',302,'success'], ['scorearc_cdn',200,'success'],

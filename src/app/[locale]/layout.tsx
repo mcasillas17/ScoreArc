@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Analytics } from "@vercel/analytics/next";
-import { SpeedInsights } from "@vercel/speed-insights/next";
+import BrowserAnalytics from "@/components/BrowserAnalytics";
 import { I18nProvider } from "@/i18n/I18nProvider";
 import { isLocale, SUPPORTED_LOCALES } from "@/i18n/config";
 import { getTranslator } from "@/i18n/translate";
@@ -66,8 +65,7 @@ export default async function RootLayout({
         <I18nProvider locale={locale}>
           <AppShell>{children}</AppShell>
         </I18nProvider>
-        <Analytics />
-        <SpeedInsights />
+        <BrowserAnalytics />
       </body>
     </html>
   );

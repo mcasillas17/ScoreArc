@@ -18,9 +18,9 @@ export default function NewsLive({ initial, apiBase }: Props) {
 
   useEffect(() => {
     let mounted = true;
-    async function poll() {
+    async function poll(signal: AbortSignal) {
       try {
-        const res = await fetch(`${apiBase}/news`, { cache: 'no-store' });
+        const res = await fetch(`${apiBase}/news`, { cache: 'no-store', signal });
         if (!mounted) return;
         if (res.ok) {
           const data = (await res.json()) as NewsArticle[];
@@ -47,7 +47,7 @@ export default function NewsLive({ initial, apiBase }: Props) {
       mounted = false;
       stop();
     };
-  }, []);
+  }, [apiBase]);
 
   return <NewsList articles={news} />;
 }

@@ -4,12 +4,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { useMatchDetails } from './useMatchDetails';
 import { mapTeamSchedule } from '@/server/data/providers/espn-team';
 import raw from '@/server/data/__fixtures__/espn-team-schedule.json';
-import { trackEvent } from '@/lib/telemetry/client';
+import { track as trackEvent } from '@vercel/analytics';
 import * as registry from '@/server/data/competitions';
 
-vi.mock('@/lib/telemetry/client', () => ({ trackEvent: vi.fn() }));
+vi.mock('@vercel/analytics', () => ({ track: vi.fn() }));
 const match = mapTeamSchedule(raw)[0];
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it('opens known match facts without requesting an unsupported summary', async () => {
   const scope = registry.resolveSeason('liga-mx', '2026-apertura')!;
@@ -50,4 +50,33 @@ it('shows unavailable on failure and ignores a late response after close', async
   await act(async () => { resolve({ ok: true, json: async () => ({ scorers: [] }) }); });
   await waitFor(() => expect(result.current.detail).toBeNull());
   expect(result.current.summary).toBeNull();
+});
+
+it('records one fetch-to-data outcome per requested summary, including abandonment', async () => {
+  vi.stubGlobal('fetch', vi.fn()
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ scorers: [] }) })
+    .mockResolvedValueOnce({ ok: false, status: 502 }));
+  const { result } = renderHook(() => useMatchDetails('/api/liga-mx/2026-apertura', 'team-page'));
+  act(() => { void result.current.openDetails(match); });
+  act(() => result.current.closeDetails());
+  await act(async () => { await result.current.openDetails(match); });
+  await act(async () => { await result.current.openDetails(match); });
+  act(() => result.current.closeDetails());
+  const timings = vi.mocked(trackEvent).mock.calls.filter(([name]) => name === 'Interaction response');
+  expect(timings.map(([, data]) => data)).toEqual(['cancelled', 'success', 'error'].map(outcome => ({
+    action: 'match-summary', surface: 'team-page', outcome, elapsed: expect.any(String),
+  })));
+});
+
+it('clears the loading state and reports a failed read when the foreground deadline expires', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) =>
+    new Promise((_resolve, reject) => init.signal!.addEventListener('abort', () => reject(init.signal!.reason)))));
+  const { result } = renderHook(() => useMatchDetails('/api/liga-mx/2026-apertura', 'team-page'));
+  act(() => { void result.current.openDetails(match); });
+  expect(result.current.loadingDetail).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(result.current.loadingDetail).toBe(false);
+  expect(trackEvent).toHaveBeenCalledWith('Interaction response', expect.objectContaining({ outcome: 'error' }));
 });

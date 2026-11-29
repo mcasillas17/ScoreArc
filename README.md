@@ -27,10 +27,12 @@ implemented; switching the frontend seam to it is the next integration slice.
 
 ## Observability
 
-- Vercel Web Analytics automatically records page views, while custom events
-  capture competition and section navigation, match-detail and news opens, and
-  live-feed outage/recovery transitions. Vercel Speed Insights records web
-  vitals for every page.
+- Web Analytics records page views, feature actions and foreground match or
+  calendar reads by elapsed time and outcome. Speed Insights supplies real-user
+  browser timings. See the [platform response-time inventory](docs/RESPONSE_TIMES.md)
+  for route baselines, sample counts, button coverage and repeatable queries.
+- Next API responses include the origin response-ready time in `Server-Timing`.
+  A cached response can carry the timing from the request that populated it.
 - Frontend route handlers send a nonblocking `API request failed` event only
   for validated upstream `502` failures. Events contain endpoint, competition,
   and season identifiers; no client headers or cookies are forwarded. A

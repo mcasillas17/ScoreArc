@@ -76,10 +76,11 @@ export default async function MatchesPage({
   // "Now" is a live view, so it only makes sense for the season being played.
   // A past edition has nothing live, upcoming or recent by definition.
   const isCurrentEdition = rc.season.publication !== 'archive' && rc.season.id === rc.competition.currentSeasonId;
+  const requestedView = firstSearchParam(query?.view);
   const nowRange = nowWindowRange(new Date());
   let nowMatches: Match[] = [];
   let nowError: string | null = null;
-  if (isCurrentEdition) {
+  if (isCurrentEdition && requestedView !== 'calendar') {
     try {
       nowMatches = await dataStore.getLiveWindow(rc);
     } catch {
@@ -95,7 +96,6 @@ export default async function MatchesPage({
   // visitor wants.
   const buckets = matchPriority(nowMatches, new Date());
   const nowHasContent = buckets.live.length + buckets.upcoming.length + buckets.recent.length > 0;
-  const requestedView = firstSearchParam(query?.view);
   const requested = requestedView === 'calendar' ? 'calendar' : requestedView === 'now' ? 'now' : null;
   // A past edition has no Now to show and no tabs to escape through, so an
   // explicit ?view=now there would strand the reader on a single sentence
@@ -129,6 +129,7 @@ export default async function MatchesPage({
         // Explicit, not the bare path: when Now is empty the bare path
         // resolves to the calendar, so a bare-path tab would be a link
         // that does nothing for exactly the states it exists to reach.
+        data-ux-action="match-view-now"
         href={`${basePath}?view=now`}
         className={`mn-tab${view === 'now' ? ' mn-tab--on' : ''}`}
         aria-current={view === 'now' ? 'page' : undefined}
@@ -136,6 +137,7 @@ export default async function MatchesPage({
         {t('matches.now')}
       </Link>
       <Link
+        data-ux-action="match-view-calendar"
         href={`${basePath}?view=calendar`}
         className={`mn-tab${view === 'calendar' ? ' mn-tab--on' : ''}`}
         aria-current={view === 'calendar' ? 'page' : undefined}

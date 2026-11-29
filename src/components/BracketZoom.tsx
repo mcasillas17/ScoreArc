@@ -1,5 +1,7 @@
 'use client';
 
+import { trackEvent } from '@/lib/telemetry/client';
+
 import { useTranslations } from '@/i18n/I18nProvider';
 import { useRef, useState } from 'react';
 
@@ -30,6 +32,7 @@ children }: { children: React.ReactNode }) {
   viewRef.current = view;
   const g = useRef<{
     mode?: 'pinch' | 'pan';
+    moved?: boolean;
     startDist?: number;
     start?: View;
     mx?: number;
@@ -96,16 +99,19 @@ children }: { children: React.ReactNode }) {
       const cx = ((gc.mx ?? 0) - s0.tx) / s0.scale;
       const cy = ((gc.my ?? 0) - s0.ty) / s0.scale;
       const [tx, ty] = clampT((gc.mx ?? 0) - cx * s, (gc.my ?? 0) - cy * s, s);
+      gc.moved = true;
       setView({ scale: s, tx, ty });
     } else if (gc.mode === 'pan' && s0 && e.touches.length === 1) {
       const dx = e.touches[0].clientX - (gc.x ?? 0);
       const dy = e.touches[0].clientY - (gc.y ?? 0);
       const [tx, ty] = clampT(s0.tx + dx, s0.ty + dy, s0.scale);
+      gc.moved = true;
       setView((prev) => ({ ...prev, tx, ty }));
     }
   };
 
   const onTouchEnd = () => {
+    if (g.current.moved) trackEvent('Feature used', { action: `bracket-${g.current.mode}` });
     g.current = {};
   };
 
@@ -134,13 +140,13 @@ children }: { children: React.ReactNode }) {
       </div>
 
       <div className="bz-controls" aria-label={t('bracket.zoom')}>
-        <button type="button" onClick={() => zoomBtn(1 / 1.4)} aria-label={t('bracket.zoomOut')} disabled={!zoomed}>
+        <button type="button" data-ux-action="bracket-zoom-out" onClick={() => zoomBtn(1 / 1.4)} aria-label={t('bracket.zoomOut')} disabled={!zoomed}>
           −
         </button>
-        <button type="button" onClick={reset} aria-label={t('bracket.resetZoom')} disabled={!zoomed}>
+        <button type="button" data-ux-action="bracket-zoom-reset" onClick={reset} aria-label={t('bracket.resetZoom')} disabled={!zoomed}>
           ⤢
         </button>
-        <button type="button" onClick={() => zoomBtn(1.4)} aria-label={t('bracket.zoomIn')} disabled={view.scale >= MAX}>
+        <button type="button" data-ux-action="bracket-zoom-in" onClick={() => zoomBtn(1.4)} aria-label={t('bracket.zoomIn')} disabled={view.scale >= MAX}>
           +
         </button>
       </div>

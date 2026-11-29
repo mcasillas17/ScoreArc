@@ -238,9 +238,9 @@ export const GET = observeApiRoute('og', async (req: NextRequest) => {
   // The 1.5s timeout bounds what the self-round-trip can cost.
   const markOrigin = process.env.VERCEL_ENV === 'production' ? 'https://www.scorearc.futbol' : req.nextUrl.origin;
   const [crest, flag, cardLogo, mark] = await Promise.all([
-    liveImage(generic ? null : safeCrest(searchParams.get('crest')), 'og-crest'),
-    liveImage(champ && flagStyle ? flagUrl(champ) : null, 'og-flag'),
-    liveImage(competition?.logo ?? null, 'og-logo'),
+    liveImage(subject || champ ? safeCrest(searchParams.get('crest')) : null, 'og-crest'),
+    liveImage(!subject && champ && flagStyle ? flagUrl(champ) : null, 'og-flag'),
+    liveImage(!subject && !champ ? competition?.logo ?? null : null, 'og-logo'),
     liveImage(generic ? null : `${markOrigin}/brand/scorearc-mark-512.png`, 'og-mark'),
   ]);
 

@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { isLocale } from '@/i18n/config';
@@ -24,17 +25,38 @@ interface Params {
     | Promise<{ locale: string; comp: string; season: string; teamId: string }>;
 }
 
+// Metadata and the page share one edition-scoped source decision per render.
+const loadTeam = cache(async (comp: string, season: string, teamId: string) => {
+  const rc = resolveResource(comp, season, 'teams');
+  const upstreamId = providerTeamId(teamId);
+  if (!rc || !upstreamId) return null;
+  return runDataOperation(dataStore, async (source) => {
+    const profile = await source.getTeam(rc, upstreamId);
+    const playerSlugs: Record<string, string> = {};
+    if (!profile) return null;
+    if (profile.squad.length && supportsResource(rc.season, 'players') && supportsResource(rc.season, 'squad')) {
+      try {
+        const index = await competitionPlayerIndex(rc, source);
+        for (const player of profile.squad) {
+          const slug = index.byProvider.get(player.id);
+          if (slug) playerSlugs[player.id] = slug;
+        }
+      } catch (error) {
+        if (isReaderOperationStore(source)) throw error;
+      }
+    }
+    return { rc, profile, playerSlugs };
+  });
+});
+
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const resolvedParams = await params;
   if (!isLocale(resolvedParams.locale)) notFound();
   const locale = resolvedParams.locale;
   const t = getTranslator(locale, resolvedParams.comp);
-  const rc = resolveResource(resolvedParams.comp, resolvedParams.season, 'teams');
-  if (!rc) return { title: t('team.metaFallbackTitle') };
-  const upstreamId = providerTeamId(resolvedParams.teamId);
-  if (!upstreamId) return { title: t('team.metaFallbackTitle') };
-  const profile = await dataStore.getTeam(rc, upstreamId);
-  if (!profile) return { title: t('team.metaFallbackTitle') };
+  const team = await loadTeam(resolvedParams.comp, resolvedParams.season, resolvedParams.teamId);
+  if (!team) return { title: t('team.metaFallbackTitle') };
+  const { rc, profile } = team;
   const edition = `${rc.competition.shortName} ${rc.season.label}`;
   const pathname = `/c/${rc.competition.id}/${rc.season.id}/team/${resolvedParams.teamId}`;
   const title = t('team.metaTitle', profile.team.name, edition);
@@ -62,26 +84,9 @@ export default async function TeamPage({ params }: Params) {
   if (!isLocale(resolvedParams.locale)) notFound();
   const locale = resolvedParams.locale;
   const t = getTranslator(locale, resolvedParams.comp);
-  const rc = resolveResource(resolvedParams.comp, resolvedParams.season, 'teams');
-  if (!rc) notFound();
-  // The URL carries our canonical id; the provider is asked by its own number.
-  // A slug we do not know is a 404, not an upstream call with a bad id.
-  const upstreamId = providerTeamId(resolvedParams.teamId);
-  if (!upstreamId) notFound();
-  const { profile, playerSlugs } = await runDataOperation(dataStore, async (source) => {
-    const profile = await source.getTeam(rc, upstreamId);
-    let playerSlugs: Record<string, string> = {};
-    if (profile && supportsResource(rc.season, 'players') && supportsResource(rc.season, 'squad')) {
-      try {
-        const index = await competitionPlayerIndex(rc, source);
-        playerSlugs = Object.fromEntries(index.byProvider);
-      } catch (error) {
-        if (isReaderOperationStore(source)) throw error;
-      }
-    }
-    return { profile, playerSlugs };
-  });
-  if (!profile) notFound();
+  const team = await loadTeam(resolvedParams.comp, resolvedParams.season, resolvedParams.teamId);
+  if (!team) notFound();
+  const { rc, profile, playerSlugs } = team;
   const playerBase = `/${locale}/c/${rc.competition.id}/${rc.season.id}/player`;
 
   // The next match comes from the schedule, never from the profile's

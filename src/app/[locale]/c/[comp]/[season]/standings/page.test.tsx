@@ -34,13 +34,34 @@ function group(id: string, n: number): Group {
 function stubStore(groups: Group[]) {
   vi.spyOn(dataStore, 'getStandings').mockResolvedValue(groups);
   vi.spyOn(dataStore, 'getLeaders').mockResolvedValue({ scorers: [], assists: [] });
-  vi.spyOn(dataStore, 'getMatches').mockResolvedValue([]);
+  vi.spyOn(dataStore, 'getFixtures').mockResolvedValue([]);
   vi.spyOn(dataStore, 'getUpcoming').mockResolvedValue([]);
 }
 
 afterEach(() => vi.restoreAllMocks());
 
 describe('StandingsPage', () => {
+  it('starts table and leader reads while the weekly scoreboard is pending', async () => {
+    stubStore([]);
+    let release!: () => void;
+    const weekly = new Promise<never[]>(resolve => { release = () => resolve([]); });
+    let started!: () => void;
+    const weeklyStarted = new Promise<void>(resolve => { started = resolve; });
+    const getWeek = () => { started(); return weekly; };
+    vi.spyOn(dataStore, 'getMatches').mockImplementation(getWeek);
+    vi.spyOn(dataStore, 'getFixtures').mockImplementation(getWeek);
+    const page = StandingsPage({ params: { locale: 'en', comp: 'premier-league', season: '2026-27' } });
+    try {
+      await weeklyStarted;
+      expect(dataStore.getStandings).toHaveBeenCalledOnce();
+      expect(dataStore.getLeaders).toHaveBeenCalledOnce();
+    } finally {
+      release();
+      await page;
+    }
+    expect(dataStore.getMatches).not.toHaveBeenCalled();
+  });
+
   // This page used to be an orphan nothing linked to, and it silently passed
   // neither `qualification` nor `zones` to StandingsLive. Now that a league's
   // base URL redirects here, that omission would drop Liga MX's Liguilla dial
@@ -74,7 +95,7 @@ describe('StandingsPage', () => {
 
   it("shows what's next under the heading where standings is the landing page", async () => {
     stubStore([group('premier-league', 20)]);
-    vi.spyOn(dataStore, 'getMatches').mockResolvedValue([
+    vi.spyOn(dataStore, 'getFixtures').mockResolvedValue([
       {
         id: '1', state: 'scheduled', date: '2026-08-20T00:00:00Z',
         home: { id: 'h', name: 'Home', abbr: 'HOM', crestUrl: null, score: null },
@@ -92,13 +113,13 @@ describe('StandingsPage', () => {
   // A finished edition has no "what's next".
   it('shows no fixture band for a past edition', async () => {
     stubStore([group('A', 4)]);
-    const getMatches = vi.spyOn(dataStore, 'getMatches');
+    const week = vi.spyOn(dataStore, 'getFixtures');
     const html = renderLocalized(await StandingsPage({
       params: { locale: 'en', comp: 'world-cup', season: '1998' },
     }));
     expect(html).not.toContain('Upcoming This Week');
     expect(html).not.toContain('Next Up');
-    expect(getMatches).not.toHaveBeenCalled();
+    expect(week).not.toHaveBeenCalled();
   });
 });
 

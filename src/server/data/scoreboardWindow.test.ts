@@ -213,6 +213,24 @@ describe('explicit scoreboard windows', () => {
 });
 
 describe('bounded native transport',()=>{
+  it.each(['headers', 'body'])('timeboxes default ESPN reads waiting on %s', async phase => {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
+    const request = vi.fn(async () => phase === 'headers' ? new Promise<Response>(() => {}) :
+      new Response(new ReadableStream({ start() {} })));
+    vi.stubGlobal('fetch', request);
+    try {
+      const pending = boundedFetchJson('https://example.test');
+      expect(timeout).toHaveBeenCalledWith(15_000);
+      expect(request).toHaveBeenCalledWith('https://example.test', expect.objectContaining({ signal: deadline.signal }));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      deadline.abort(new DOMException('Timed out', 'TimeoutError'));
+      await expect(pending).rejects.toBe(deadline.signal.reason);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it('retains the no-options response behavior', async()=>{
     vi.stubGlobal('fetch',async()=>new Response('{"hello":1}'));
     await expect(boundedFetchJson('https://example.test')).resolves.toEqual({hello:1});

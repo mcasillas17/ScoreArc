@@ -26,29 +26,30 @@ export function abortable<T>(pending: Promise<T>, signal: AbortSignal): Promise<
   });
 }
 
-/** Existing generic fetch behavior stays unchanged unless a bounded read is requested. */
+/** Default feeds share the roster/scoreboard dependency deadline, including body consumption. */
 export async function boundedFetchJson(url: string, options?: FetchOptions): Promise<unknown> {
-  options?.signal.throwIfAborted();
+  const signal = options?.signal ?? AbortSignal.timeout(15_000);
+  signal.throwIfAborted();
   // Only the experiment observes individual redirects. Ordinary ESPN reads retain native fetch redirect handling.
   const observeRedirects = Boolean(healthContext().onHttp);
-  let finish = startOutboundHttp('espn', url, options?.signal);
+  let finish = startOutboundHttp('espn', url, signal);
   let response: Response | undefined;
   let outcome = 'network';
   let bytes: number | undefined;
   try {
     const fetchHop = (address: string) => {
       const request = fetch(address, {
-        headers: { 'User-Agent': 'scorearc' }, cache: 'no-store', signal: options?.signal,
+        headers: { 'User-Agent': 'scorearc' }, cache: 'no-store', signal,
         ...(observeRedirects && { redirect: 'manual' as const }),
       });
-      return options ? abortable(request, options.signal) : request;
+      return abortable(request, signal);
     };
     if (observeRedirects) {
       const origin = new URL(url).origin;
       response = await fetchObservedRedirects(url, fetchHop, target => target.origin === origin ||
         target.origin === 'https://site.api.espn.com' || target.origin === 'https://site.web.api.espn.com', (redirect, next) => {
         finish?.(redirect, next ? 'success' : 'redirect');
-        finish = next ? startOutboundHttp('espn', next, options?.signal) : undefined;
+        finish = next ? startOutboundHttp('espn', next, signal) : undefined;
       });
     } else response = await fetchHop(url);
     if (!response.ok) {
@@ -58,11 +59,11 @@ export async function boundedFetchJson(url: string, options?: FetchOptions): Pro
     }
     outcome = 'body';
     if (!options) {
-      const raw: unknown = await response.json();
+      const raw: unknown = await abortable(response.json(), signal);
       outcome = 'success';
       return raw;
     }
-    const { signal, maxBytes } = options;
+    const { maxBytes } = options;
     if (Number(response.headers.get('content-length')) > maxBytes) {
       outcome = 'budget';
       void response.body?.cancel().catch(() => {});

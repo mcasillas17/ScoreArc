@@ -5,8 +5,7 @@ import { isLocale } from '@/i18n/config';
 import { formatDate } from '@/i18n/format';
 import { resolveSeason, supportsResource } from '@/server/data/competitions';
 import { dataStore } from '@/server/data/store';
-import { isSelectedDataStore, runDataOperation } from '@/server/data/sourceSelection';
-import type { BracketRound, Group } from '@/server/data/types';
+import { pageSection, runDataOperation } from '@/server/data/sourceSelection';
 import UpcomingBanner from '@/components/UpcomingBanner';
 import { getBannerFeed } from '@/server/data/banner';
 import BracketInteractive from '@/components/BracketInteractive';
@@ -103,26 +102,15 @@ export default async function Workspace({ params }: { params: SeasonParams }) {
 
   // The band, bracket and its supporting tables share one source attempt.
   const computed = rc.season.computedTables;
-  const { feed, groups, bracket, phaseGroups } = await runDataOperation(dataStore, async source => {
-    const feed = !readOnly && supportsResource(rc.season, 'scores') ? await getBannerFeed(rc, source) : { matches: [], weekOnly: false };
-    let groups: Group[] = [];
-    let bracket: BracketRound[] = [];
-    let phaseGroups: Group[] = [];
-    if (projection) {
-      try { groups = await source.getStandings(rc); } catch (error) {
-        if (isSelectedDataStore(source)) throw error;
-      }
-    } else {
-      try { bracket = await source.getBracket(rc); } catch (error) {
-        if (isSelectedDataStore(source)) throw error;
-      }
-      if (computed && supportsResource(rc.season, 'standings')) {
-        try { phaseGroups = await source.getStandings(rc); } catch (error) {
-          if (isSelectedDataStore(source)) throw error;
-        }
-      }
-    }
-    return { feed, groups, bracket, phaseGroups };
+  const { feed, bracket, groups } = await runDataOperation(dataStore, async source => {
+    const emptyFeed = { matches: [], weekOnly: false };
+    const [feed, bracket, groups] = await Promise.all([
+      !readOnly && supportsResource(rc.season, 'scores') ? getBannerFeed(rc, source) : emptyFeed,
+      projection ? [] : pageSection(source, source.getBracket(rc), []),
+      projection || (computed && supportsResource(rc.season, 'standings'))
+        ? pageSection(source, source.getStandings(rc), []) : [],
+    ]);
+    return { feed, bracket, groups };
   });
   // Null rather than an empty section: a competition that really has no
   // fixtures left (a finished edition) should show no band at all, not a
@@ -191,7 +179,7 @@ export default async function Workspace({ params }: { params: SeasonParams }) {
   // test handed the page over on the Leagues Cup's second quarterfinal of four,
   // replacing a complete set of phase tables with a bracket holding half a
   // round and two empty rings.
-  if (computed && phaseGroups.length > 0 && !knockoutIsReady(bracket, bracketShapeFor(rc.season))) {
+  if (computed && groups.length > 0 && !knockoutIsReady(bracket, bracketShapeFor(rc.season))) {
     // Real fixtures win. The derived ties existed because the provider had
     // published none — now that it has, they carry the actual kickoff times
     // and the actual venue, which the seeded pairing cannot know: seeding
@@ -202,7 +190,7 @@ export default async function Workspace({ params }: { params: SeasonParams }) {
         <h2 className="section-label">{t('upcoming.nextUp')}</h2>
         <div className="lcq-banner">
           <PhaseQualifiers
-            groups={phaseGroups}
+            groups={groups}
             cut={computed.cut}
             teamStyle={teamStyle}
             round={computed.nextRound}
@@ -225,7 +213,7 @@ export default async function Workspace({ params }: { params: SeasonParams }) {
             hasScores={supportsResource(rc.season, 'scores')}
             teamBase={teamBase}
             playerBase={supportsResource(rc.season, 'players') ? `/${locale}/c/${rc.competition.id}/${rc.season.id}/player` : undefined}
-            initialGroups={phaseGroups}
+            initialGroups={groups}
             initialScorers={[]}
             initialAssists={[]}
             apiBase={apiBase}

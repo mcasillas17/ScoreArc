@@ -1,5 +1,7 @@
 'use client';
 
+import { trackEvent } from '@/lib/telemetry/client';
+
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from '@/i18n/I18nProvider';
@@ -67,6 +69,7 @@ export default function TeamSearch({
   }, [initialQuery]);
 
   function updateQuery(value: string) {
+    if (!query.trim() && value.trim()) trackEvent('Feature used', { action: 'team-search' });
     setQuery(value);
     const url = new URL(window.location.href);
     if (value) url.searchParams.set('q', value);
@@ -141,7 +144,7 @@ export default function TeamSearch({
         <div className="ts-arc-row" role="group" aria-label={t('teams.filterLabel')}>
           <button
             type="button"
-            className="ts-roundel"
+            data-ux-action="team-filter" className="ts-roundel"
             style={{ '--i': 0 } as CSSProperties}
             aria-pressed={compId === null}
             aria-label={t('teams.everyCompetition')}
@@ -153,7 +156,7 @@ export default function TeamSearch({
             <button
               key={c.id}
               type="button"
-              className="ts-roundel"
+              data-ux-action="team-filter" className="ts-roundel"
               style={{ '--i': i + 1, '--chip-accent': c.accent } as CSSProperties}
               aria-pressed={compId === c.id}
               aria-label={c.name}

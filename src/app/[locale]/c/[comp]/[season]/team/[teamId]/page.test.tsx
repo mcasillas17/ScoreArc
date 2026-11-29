@@ -77,6 +77,12 @@ it('renders a supported team without requesting an unsupported player directory 
   expect(html).toContain('América');
 });
 
+it('skips the edition player index when there are no squad links to resolve', async () => {
+  vi.spyOn(dataStore, 'getTeam').mockResolvedValue(profile);
+  await TeamPage({ params: { locale: 'en', comp: 'liga-mx', season: '2026-apertura', teamId: 'mex-america' } });
+  expect(competitionPlayerIndex).not.toHaveBeenCalled();
+});
+
 describe('Spanish team page', () => {
   it('uses the translated short-versus label for the next match', async () => {
     vi.spyOn(dataStore, 'getTeam').mockResolvedValue(profile);
