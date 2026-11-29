@@ -38,10 +38,12 @@ it('counts a CDN hit once across repeated Vercel proxy records and omits query, 
     proxy: { path: '/api/mls/2026/team/private-name?secret=value', vercelId: 'edge-request', vercelCache: 'HIT', method: 'HEAD',
       timestamp: Date.parse('2026-11-22T07:02:00Z'), statusCode: 200, clientIp: 'private-ip' } };
   report.ingest(edge); report.ingest(edge);
+  report.ingest({ ...edge, proxy: { ...edge.proxy, vercelId: 'boards', path: '/api/mls/2026/leaders' } });
   report.ingest({ ...edge, proxy: { ...edge.proxy, vercelId: 'unknown-path', path: '/api/private-name', method: 'OPTIONS', statusCode: 405 } });
   report.ingest({ ...edge, proxy: { ...edge.proxy, vercelId: 'background', statusCode: -1 } });
   const result = report.result();
-  expect(result.platformApi.observedRequests).toBe(2);
+  expect(result.platformApi.observedRequests).toBe(3);
+  expect(result.platformApi.intervals).toContainEqual(expect.objectContaining({ endpoint: 'leaders', requests: 1, cache: 'HIT' }));
   expect(result.platformApi.intervals).toContainEqual(expect.objectContaining({ endpoint: 'team', requests: 1, status: 200, cache: 'HIT', method: 'HEAD' }));
   expect(result.platformApi.intervals).toContainEqual(expect.objectContaining({ endpoint: 'unmatched', requests: 1, status: 405 }));
   expect(result.http.byEndpoint).toHaveLength(0);

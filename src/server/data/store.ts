@@ -1,7 +1,9 @@
 import { unstable_cache } from 'next/cache';
+import { cachedCurrentPlayer, PLAYER_PROFILE_TTL } from './playerProfileCache';
 import { configuredDataStore } from './configuredStore';
 import { healthContext, type DependencyFault } from '@/lib/telemetry/http';
 import { comparisonFault } from './readerComparison';
+import { espnIndexSources, rosterObservedAt, ROSTER_FRESH_MS } from './playerIndexCache';
 import { ReaderFailure } from './readerTransport';
 import { providerReference } from './readerIdentity';
 import { trackReaderFallback } from '@/lib/telemetry/server';
@@ -71,8 +73,8 @@ export interface DataStore {
   getLeaders(rc: CompetitionSeason): Promise<{ scorers: StatLeader[]; assists: StatLeader[] }>;
   getNews(rc: CompetitionSeason, attributedOnly?: boolean): Promise<NewsArticle[]>;
   getTeam(rc: CompetitionSeason, teamId: string): Promise<TeamProfile | null>;
-  getSquad(rc: CompetitionSeason, teamId: string): Promise<SquadPlayer[]>;
-  getPlayer(rc: CompetitionSeason, athleteId: string, rosterTeamId?: string): Promise<PlayerProfile | null>;
+  getSquad(rc: CompetitionSeason, teamId: string, freshness?: 'refresh'): Promise<SquadPlayer[]>;
+  getPlayer(rc: CompetitionSeason, athleteId: string, rosterTeamId?: string, signal?: AbortSignal): Promise<PlayerProfile | null>;
 }
 
 // How many scorers the Golden Boot table shows.
@@ -84,7 +86,8 @@ interface DataDeps {
   onSummaryRequest?: (eventId: string, homeId: string, awayId: string) => void;
   /** Enabled-mode fallback must not turn a dependency outage into an entity 404. */
   propagateUnavailable?: boolean;
-  loadSquad?: (rc: CompetitionSeason, teamId: string, asOfDate: string | undefined) => Promise<SquadPlayer[]>;
+  cacheProfiles?: boolean;
+  loadSquad?: (rc: CompetitionSeason, teamId: string, asOfDate: string | undefined, verifyAfter?: number) => Promise<SquadPlayer[]>;
   fetchJson: ScoreboardFetchJson;
   cache: TtlCache<unknown>;
 }
@@ -128,7 +131,7 @@ function cachedEspnValue<T extends object>(cache: TtlCache<unknown>, key: string
 function optionalEspnDependencies(cache: TtlCache<unknown>, key: string) {
   let failure: DependencyFault | undefined;
   return {
-    get failed() { return failure !== undefined; },
+    get failure() { return failure; },
     unavailable(error: unknown) {
       failure ??= comparisonFault(error);
       healthContext().onDependencyFailure?.('espn', failure);
@@ -310,10 +313,11 @@ export function createDataStore(deps: DataDeps): DataStore {
   // Current roster ages roll over together at midnight UTC, including cached pages.
   const rosterDate = (rc: CompetitionSeason) => rc.season.publication === 'archive' ? undefined : new Date(now()).toISOString().slice(0, 10);
   const pendingSquads = new Map<string, Promise<SquadPlayer[]>>();
-  async function loadSquad(rc: CompetitionSeason, teamId: string, asOfDate = rosterDate(rc), signal?: AbortSignal): Promise<SquadPlayer[]> {
+  async function loadSquad(rc: CompetitionSeason, teamId: string, asOfDate = rosterDate(rc), signal?: AbortSignal, freshness?: 'refresh'): Promise<SquadPlayer[]> {
     const k = key(rc, `squad:${teamId}:${asOfDate ?? 'archive'}`);
     const cached = deps.cache.get(k) as SquadPlayer[] | undefined;
-    if (cached) return cached;
+    const verifyAfter = freshness ? now() - ROSTER_FRESH_MS : undefined;
+    if (cached && (verifyAfter === undefined || (cached.length && (rosterObservedAt.get(cached) ?? -Infinity) >= verifyAfter))) return cached;
     signal?.throwIfAborted();
     const save = (squad: SquadPlayer[]) => {
       deps.cache.set(k, squad, 300_000);
@@ -324,10 +328,14 @@ export function createDataStore(deps: DataDeps): DataStore {
       const read = fetchSquad(rc, teamId, deps.fetchJson, asOfDate, signal);
       return save(await (signal ? abortable(read, signal) : read));
     }
-    let pending = pendingSquads.get(k);
+    // A complete edition refresh must observe current memberships. Reusing a
+    // stale-while-revalidate squad here would grant it another five minutes.
+    const pendingKey = freshness ? k + ':refresh' : k;
+    let pending = pendingSquads.get(pendingKey);
     if (!pending) {
-      pending = deps.loadSquad(rc, teamId, asOfDate).then(save).finally(() => pendingSquads.delete(k));
-      pendingSquads.set(k, pending);
+      const read = deps.loadSquad(rc, teamId, asOfDate, verifyAfter);
+      pending = read.then(save).finally(() => pendingSquads.delete(pendingKey));
+      pendingSquads.set(pendingKey, pending);
     }
     return signal ? abortable(pending, signal) : pending;
   }
@@ -363,6 +371,21 @@ export function createDataStore(deps: DataDeps): DataStore {
     return members;
   }
 
+  type PlayerRead = {
+    read: Promise<PlayerProfile | null>; optional: ReturnType<typeof optionalEspnDependencies>;
+    controller: AbortController; callers: number;
+  };
+  const pendingPlayers = new Map<string, PlayerRead>();
+  async function waitForPlayer(pending: PlayerRead, signal: AbortSignal | undefined, joined: boolean) {
+    pending.callers++;
+    try { return await (signal ? abortable(pending.read, signal) : pending.read); }
+    finally {
+      if (--pending.callers === 0 && signal?.aborted) pending.controller.abort(signal.reason);
+      if (joined && !signal?.aborted && pending.optional.failure) {
+        healthContext().onDependencyFailure?.('espn', pending.optional.failure);
+      }
+    }
+  }
   const store: DataStore = {
     getMatchSummary,
     getEditionTeams,
@@ -486,7 +509,7 @@ export function createDataStore(deps: DataDeps): DataStore {
         if (!base || base.team.id !== teamId) return null;
         const results = mapScopedTeamSchedule(rawResults, rc, teamId);
         const upcoming = mapScopedTeamSchedule(rawFixtures, rc, teamId);
-        if (!optional.failed && supportsResource(rc.season, 'scores') && (!results.available || !upcoming.available)) {
+        if (!optional.failure && supportsResource(rc.season, 'scores') && (!results.available || !upcoming.available)) {
           optional.unavailable(new EspnEditionError('partial', 'team schedule'));
         }
 
@@ -520,27 +543,41 @@ export function createDataStore(deps: DataDeps): DataStore {
     // Roster only -- one request, for callers that need players but not the
     // profile or schedule (the player index reads every club in a
     // competition, so the 4-request getTeam would quadruple its cold cost).
-    async getSquad(rc, teamId: string): Promise<SquadPlayer[]> {
+    async getSquad(rc, teamId: string, freshness?: 'refresh'): Promise<SquadPlayer[]> {
       if (matchDerivedMembership(rc) && !(await getEditionTeams(rc)).some(team => team.id === teamId)) return [];
       try {
-        return await loadSquad(rc, teamId);
+        const squad = await loadSquad(rc, teamId, rosterDate(rc), undefined, freshness);
+        if (freshness && squad.length === 0) throw new EspnEditionError('partial', 'roster');
+        return squad;
       } catch (error) {
+        if (freshness) {
+          healthContext().onDependencyFailure?.('espn', comparisonFault(error));
+          throw error;
+        }
         if (deps.propagateUnavailable || rc.season.archiveRosters) throw error;
         healthContext().onDependencyFailure?.('espn', comparisonFault(error));
         return [];
       }
     },
 
-    async getPlayer(rc, athleteId, rosterTeamId): Promise<PlayerProfile | null> {
-      const k = key(rc, `player:${athleteId}:${rosterTeamId ?? ''}`);
+    async getPlayer(rc, athleteId, rosterTeamId, signal): Promise<PlayerProfile | null> {
+      signal?.throwIfAborted();
+      const asOfDate = rosterDate(rc);
+      const profileKey = key(rc, `player:${athleteId}:${rosterTeamId ?? ''}`);
+      const k = `${profileKey}:${asOfDate ?? 'archive'}`;
       const cached = cachedEspnValue<PlayerProfile>(deps.cache, k);
       if (cached) return cached;
+      const pending = pendingPlayers.get(k);
+      if (pending && !pending.controller.signal.aborted) return waitForPlayer(pending, signal, true);
       const optional = optionalEspnDependencies(deps.cache, k);
       const archive = rc.season.publication === 'archive';
       const rosterSupported = supportsResource(rc.season, 'teams') && supportsResource(rc.season, 'squad');
       const participation = supportsResource(rc.season, 'participation');
       const career = supportsResource(rc.season, 'career');
-      const deadline = AbortSignal.timeout(4_000);
+      const controller = new AbortController();
+      const budgets = [AbortSignal.timeout(4_000), controller.signal];
+      if (signal && deps.propagateUnavailable) budgets.push(signal);
+      const deadline = AbortSignal.any(budgets);
       const bounded = (ms: number) => AbortSignal.any([deadline, AbortSignal.timeout(ms)]);
       let overview: Promise<unknown> | undefined;
       const loadOverview = () => overview ??= deps.fetchJson(athleteOverviewUrl(slug(rc), athleteId), {
@@ -567,7 +604,7 @@ export function createDataStore(deps: DataDeps): DataStore {
         for (const team of teams) {
           if (candidates && !candidates.includes(team.id)) continue;
           signal?.throwIfAborted();
-          const player = (await loadSquad(rc, team.id, rosterDate(rc), signal)).find(row => row.id === athleteId);
+          const player = (await loadSquad(rc, team.id, asOfDate, signal)).find(row => row.id === athleteId);
           if (player) return { team, player };
         }
         return null;
@@ -580,49 +617,66 @@ export function createDataStore(deps: DataDeps): DataStore {
         if (participation || career) healthContext().onDependencyFailure?.('espn', { code: 'partial' });
         return archiveRosterProfile(rc, membership.team, membership.player);
       }
-      const membership = await findMembership().catch(optional.unavailable);
-      try {
-        const [rawProfile, rawBio, log] = await Promise.all([
-          loadIdentity().catch(error => {
-            if (!membership) throw error;
-            return optional.unavailable(error);
-          }),
-          career ? deps.fetchJson(athleteBioUrl(slug(rc), athleteId), { signal: bounded(2_000), maxBytes: 1024 * 1024 }).catch(optional.unavailable) : null,
-          participation ? loadPlayerGameLog(rc, athleteId, deps.fetchJson, membership && { teamId: membership.team.id,
-            appearances: membership.player.stats?.appearances ?? null }, async (scope, event, home, away, signal) =>
-            (await loadSummary(scope, event, home, away, signal, true)).data, bounded(3_000)).catch(optional.unavailable) : [],
-        ]);
-        const identity = mapAthleteProfile(rawProfile);
-        if (identity && identity.id !== athleteId) throw new EspnEditionError('scope_mismatch', 'athlete');
-        if (!identity) {
-          optional.unavailable(new EspnEditionError('partial', 'athlete'));
-          if (!membership) return null;
+      async function readCurrentProfile() {
+        deadline.throwIfAborted();
+        const roster = findMembership().catch(optional.unavailable);
+        try {
+          const [membership, rawProfile, rawBio, log] = await Promise.all([
+            roster,
+            loadIdentity().catch(async error => {
+              if (!await roster) throw error;
+              return optional.unavailable(error);
+            }),
+            career ? deps.fetchJson(athleteBioUrl(slug(rc), athleteId), { signal: bounded(2_000), maxBytes: 1024 * 1024 }).catch(optional.unavailable) : null,
+            participation ? loadPlayerGameLog(rc, athleteId, deps.fetchJson, roster.then(member => member && {
+              teamId: member.team.id, appearances: member.player.stats?.appearances ?? null }), async (scope, event, home, away, signal) =>
+              (await loadSummary(scope, event, home, away, signal, true)).data, bounded(3_000), deps.cache).catch(optional.unavailable) : [],
+          ]);
+          const identity = mapAthleteProfile(rawProfile);
+          if (identity && identity.id !== athleteId) throw new EspnEditionError('scope_mismatch', 'athlete');
+          if (!identity) {
+            optional.unavailable(new EspnEditionError('partial', 'athlete'));
+            if (!membership) return null;
+          }
+          const player = membership?.player;
+          if (rosterSupported && !membership) optional.unavailable(new EspnEditionError('partial', 'player membership'));
+          // Keep verified recent appearances if the full edition index is unavailable.
+          const gameLog = log ?? mapScopedAthleteOverview(
+            await loadOverview(), rc);
+          if (participation && log && player?.stats?.appearances != null && gameLog.length < Math.min(5, player.stats.appearances)) {
+            optional.unavailable(new EspnEditionError('partial', 'player log'));
+          }
+          if (career && !completeAthleteBio(rawBio)) optional.unavailable(new EspnEditionError('partial', 'career'));
+          const profile: PlayerProfile = {
+            id: athleteId, name: player?.name ?? identity!.name,
+            age: player?.age ?? identity?.age ?? null, nationality: player?.nationality ?? identity?.nationality ?? null,
+            flagUrl: identity?.flagUrl ?? null, headshotUrl: player?.headshotUrl ?? identity?.headshotUrl ?? null,
+            team: membership?.team ?? null, jersey: player?.jersey?.toString() ?? null, position: player?.position ?? identity?.position ?? '',
+            seasonLabel: `${rc.season.label} ${rc.competition.shortName} Stats`,
+            totals: profileTotals(player?.stats ?? null, player?.position ?? ''),
+            gameLogLabel: gameLog.length ? 'Last 5 Matches' : '', gameLog,
+            career: rawBio ? mapAthleteBio(rawBio).map(websiteCareer) : [],
+          };
+          if (!controller.signal.aborted) optional.cacheValue(profile, PLAYER_PROFILE_TTL);
+          return profile;
+        } catch (error) {
+          controller.abort();
+          if (deps.propagateUnavailable && !(error instanceof ReaderFailure && error.status === 404)) throw error;
+          return optional.unavailable(error);
         }
-        const player = membership?.player;
-        if (rosterSupported && !membership) optional.unavailable(new EspnEditionError('partial', 'player membership'));
-        // Keep verified recent appearances if the full edition index is unavailable.
-        const gameLog = log ?? mapScopedAthleteOverview(
-          await loadOverview(), rc);
-        if (participation && log && player?.stats?.appearances != null && gameLog.length < Math.min(5, player.stats.appearances)) {
-          optional.unavailable(new EspnEditionError('partial', 'player log'));
-        }
-        if (career && !completeAthleteBio(rawBio)) optional.unavailable(new EspnEditionError('partial', 'career'));
-        const profile: PlayerProfile = {
-          id: athleteId, name: player?.name ?? identity!.name,
-          age: player?.age ?? identity?.age ?? null, nationality: player?.nationality ?? identity?.nationality ?? null,
-          flagUrl: identity?.flagUrl ?? null, headshotUrl: player?.headshotUrl ?? identity?.headshotUrl ?? null,
-          team: membership?.team ?? null, jersey: player?.jersey?.toString() ?? null, position: player?.position ?? identity?.position ?? '',
-          seasonLabel: `${rc.season.label} ${rc.competition.shortName} Stats`,
-          totals: profileTotals(player?.stats ?? null, player?.position ?? ''),
-          gameLogLabel: gameLog.length ? 'Last 5 Matches' : '', gameLog,
-          career: rawBio ? mapAthleteBio(rawBio).map(websiteCareer) : [],
-        };
-        optional.cacheValue(profile, 120_000);
-        return profile;
-      } catch (error) {
-        if (deps.propagateUnavailable && !(error instanceof ReaderFailure && error.status === 404)) throw error;
-        return optional.unavailable(error);
       }
+      // A sampled or fallback attempt owns its wire budget and cancellation.
+      if (deps.propagateUnavailable) return readCurrentProfile();
+      const shared = deps.cacheProfiles && rosterSupported && asOfDate && rosterTeamId &&
+        rc.season.id === rc.competition.currentSeasonId && providerReference(athleteId) && providerReference(rosterTeamId);
+      const profile = shared ? cachedCurrentPlayer(`${profileKey}:${career}:${participation}`, asOfDate, rosterTeamId, now,
+        readCurrentProfile, () => !deadline.aborted && !optional.failure) : readCurrentProfile();
+      const read = profile.finally(() => {
+        if (pendingPlayers.get(k)?.controller === controller) pendingPlayers.delete(k);
+      });
+      const active = { read, optional, controller, callers: 0 };
+      pendingPlayers.set(k, active);
+      return waitForPlayer(active, signal, false);
     },
 
     getStandings: loadStandings,
@@ -673,14 +727,33 @@ export function createDataStore(deps: DataDeps): DataStore {
 }
 
 const espnCache = new TtlCache<unknown>();
-// A cold player lookup reads every roster. Cache the small mapped squads across
-// function instances. Catch provider failures outside the cache so a retry can recover.
-const loadEspnSquad = unstable_cache(
-  (rc: CompetitionSeason, teamId: string, asOfDate: string | undefined) => fetchSquad(rc, teamId, boundedFetchJson, asOfDate),
-  ['espn-squad-v5'],
-  { revalidate: 300 },
-);
-export const espnDataStore = createDataStore({ fetchJson: boundedFetchJson, cache: espnCache, loadSquad: loadEspnSquad });
+// Keep the selected player's full mapped roster available to a fresh worker
+// after another worker built the edition's compact identity projection.
+async function readEspnSquad(competitionId: string, seasonId: string, teamId: string, asOfDate: string | undefined) {
+  const rc = resolveSeason(competitionId, seasonId);
+  if (!rc) throw new Error('Unknown roster edition');
+  const squad = await fetchSquad(rc, teamId, boundedFetchJson, asOfDate);
+  return { squad, observedAt: Date.now() };
+}
+// Next includes callback.toString() in its cache key. A bound function has a
+// stable native representation in independently minified page and API bundles.
+async function loadEspnSquad(rc: CompetitionSeason, teamId: string, asOfDate: string | undefined, verifyAfter?: number) {
+  const args = [rc.competition.id, rc.season.id, teamId, asOfDate] as const;
+  let updating: ReturnType<typeof readEspnSquad> | undefined;
+  const refresh = (...params: typeof args) => updating ??= readEspnSquad(...params).then(result => {
+    if (verifyAfter !== undefined && !result.squad.length) throw new EspnEditionError('partial', 'roster');
+    return result;
+  });
+  const read = unstable_cache(refresh.bind(null), ['espn-squad-v6'], { revalidate: ROSTER_FRESH_MS / 1000 });
+  let result = await read(...args);
+  if (verifyAfter !== undefined && (result.observedAt < verifyAfter || !result.squad.length)) {
+    result = await refresh(...args);
+  }
+  rosterObservedAt.set(result.squad, result.observedAt);
+  return result.squad;
+}
+export const espnDataStore = createDataStore({ fetchJson: boundedFetchJson, cache: espnCache, loadSquad: loadEspnSquad, cacheProfiles: true });
+espnIndexSources.add(espnDataStore);
 export const dataStore: DataStore = configuredDataStore({
   espn: espnDataStore,
   env: process.env,

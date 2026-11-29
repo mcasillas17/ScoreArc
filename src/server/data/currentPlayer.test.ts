@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { withHealthContext } from '@/lib/telemetry/http';
+import { healthContext, withHealthContext } from '@/lib/telemetry/http';
 import { resolveSeason } from './competitions';
 import { createDataStore } from './store';
 import { TtlCache } from './cache';
@@ -12,13 +12,28 @@ const belgium = { id: '459', name: 'Belgium', abbr: 'BEL', crestUrl: null };
 const france = { id: '478', name: 'France', abbr: 'FRA', crestUrl: null };
 const base = 'http://sports.core.api.espn.com/v2/sports/soccer/leagues/uefa.nations';
 const athleteId = '283672';
+const sharedCache = vi.hoisted(() => new Map<string, { json: string; saved: number }>());
+vi.mock('next/cache', () => ({
+  unstable_cache: (fetch: () => Promise<unknown>, keys: string[], { revalidate }: { revalidate: number }) => async () => {
+    const key = JSON.stringify(keys);
+    const cached = sharedCache.get(key);
+    const refresh = async () => {
+      const result = await withHealthContext({ logicalEndpoint: 'nested-cache-callback' }, fetch);
+      sharedCache.set(key, { json: JSON.stringify(result), saved: Date.now() });
+      return result;
+    };
+    if (!cached) return refresh();
+    if (Date.now() - cached.saved >= revalidate * 1000) void refresh().catch(() => {});
+    return JSON.parse(cached.json);
+  },
+}));
 const date = '2026-11-15T19:45:00Z';
 const season = { year: 2026 };
 const sides = [belgium, france].map((team, i) => ({ id: team.id, homeAway: i ? 'away' : 'home', team: { ...team, displayName: team.name, abbreviation: team.abbr }, score: { displayValue: '0' } }));
 const match = (id: string) => ({ id, date, league: { slug: 'uefa.nations' }, season,
   competitions: [{ id, date, competitors: sides, status: { type: { state: 'post', completed: true } } }] });
 
-function setup(wrongLeague = false, missing?: 'bio' | 'athlete') {
+function setup(wrongLeague = false, missing?: 'bio' | 'athlete', cacheProfiles = false) {
   const cache = new TtlCache<unknown>();
   cache.set('uefa-nations-league:2026-27:edition-teams', [france, belgium], 60_000);
   const loadSquad = vi.fn(async (_scope, teamId: string) => teamId === '459' ? mapTeamRoster({ athletes: [{
@@ -28,6 +43,9 @@ function setup(wrongLeague = false, missing?: 'bio' | 'athlete') {
   }] }) : []);
   const fetchJson = vi.fn(async (address: string) => {
     const url = new URL(address);
+    if (url.pathname.endsWith('/standings')) return { season, league: { slug: 'uefa.nations' }, children: [{
+      name: 'Group 1', standings: { entries: [france, belgium].map(team => ({ team: { ...team, displayName: team.name, abbreviation: team.abbr } })) },
+    }] };
     if (missing === 'bio' && url.pathname.endsWith('/bio')) return null;
     if (missing === 'athlete' && url.pathname.endsWith('/athletes/' + athleteId)) return {};
     if (url.pathname.endsWith('/eventlog')) return {
@@ -56,8 +74,91 @@ function setup(wrongLeague = false, missing?: 'bio' | 'athlete') {
     } };
     throw new Error('Unexpected test endpoint');
   });
-  return { store: createDataStore({ fetchJson, loadSquad, cache }), fetchJson, loadSquad };
+  return { store: createDataStore({ fetchJson, loadSquad, cache, cacheProfiles }), fetchJson, loadSquad, cache };
 }
+
+it('shares verified current profiles between workers, refreshes once at expiry, and rolls ages over at midnight UTC', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    sharedCache.clear();
+    vi.setSystemTime(new Date('2026-11-29T23:57:30Z'));
+    const first = setup(false, undefined, true), warm = setup(false, undefined, true);
+    const profile = await first.store.getPlayer(rc, athleteId, belgium.id);
+    expect(profile?.team).toEqual(belgium);
+    expect(await warm.store.getPlayer(rc, athleteId, belgium.id)).toEqual(profile);
+    expect(warm.fetchJson).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date('2026-11-29T23:59:31Z'));
+    const reads = await Promise.all([1, 2].map(() => warm.store.getPlayer(rc, athleteId, belgium.id)));
+    expect(reads[0]).toEqual(profile);
+    expect(warm.fetchJson.mock.calls.filter(([url]) => url.endsWith('/bio'))).toHaveLength(1);
+    vi.setSystemTime(new Date('2026-11-30T00:00:01Z'));
+    await warm.store.getPlayer(rc, athleteId, belgium.id);
+    expect(warm.fetchJson.mock.calls.filter(([url]) => url.endsWith('/bio'))).toHaveLength(2);
+  } finally { vi.useRealTimers(); }
+});
+
+it('keeps partial and abandoned profiles out of the cross-worker cache', async () => {
+  sharedCache.clear();
+  const partial = setup(false, 'bio', true);
+  const fault = vi.fn();
+  await withHealthContext({ onDependencyFailure: fault }, () => partial.store.getPlayer(rc, athleteId, belgium.id));
+  expect(fault).toHaveBeenCalledWith('espn', { code: 'partial' });
+  expect(sharedCache.size).toBe(0);
+  const { store, loadSquad } = setup(false, undefined, true);
+  const fetch = loadSquad.getMockImplementation()!;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  loadSquad.mockImplementationOnce(async (scope, team) => { await gate; return fetch(scope, team); });
+  const caller = new AbortController();
+  const read = store.getPlayer(rc, athleteId, belgium.id, caller.signal);
+  await new Promise(resolve => setImmediate(resolve));
+  caller.abort();
+  release();
+  await expect(read).rejects.toThrow(/abort/i);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(sharedCache.size).toBe(0);
+});
+
+it('keeps an active page read when the initiating API caller leaves, with source reads in request scope', async () => {
+  sharedCache.clear();
+  const { store, loadSquad } = setup(false, undefined, true);
+  const original = loadSquad.getMockImplementation()!;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const contexts: (string | undefined)[] = [];
+  loadSquad.mockImplementationOnce(async (scope, team) => {
+    contexts.push(healthContext().logicalEndpoint);
+    await gate;
+    return original(scope, team);
+  });
+  const caller = new AbortController();
+  const leaving = withHealthContext({ logicalEndpoint: 'playerProfile' }, () => store.getPlayer(rc, athleteId, belgium.id, caller.signal));
+  const active = store.getPlayer(rc, athleteId, belgium.id);
+  await new Promise(resolve => setImmediate(resolve));
+  caller.abort();
+  release();
+  await expect(leaving).rejects.toThrow(/abort/i);
+  expect((await active)?.team).toEqual(belgium);
+  expect(contexts).toEqual(['playerProfile']);
+  expect(sharedCache.size).toBe(1);
+});
+
+it('keeps strict attempts and unhinted player identities independent of the persistent entry', async () => {
+  sharedCache.clear();
+  const { store } = setup(false, undefined, true);
+  await store.getPlayer(rc, athleteId, belgium.id);
+  expect(sharedCache.size).toBe(1);
+  const { fetchJson, loadSquad, cache } = setup(false, 'bio');
+  const strict = createDataStore({ fetchJson, loadSquad, cache, cacheProfiles: true, propagateUnavailable: true });
+  const fault = vi.fn();
+  await withHealthContext({ onDependencyFailure: fault }, () => strict.getPlayer(rc, athleteId, belgium.id));
+  expect(fetchJson).toHaveBeenCalled();
+  expect(fault).toHaveBeenCalledWith('espn', { code: 'partial' });
+  const direct = setup(false, undefined, true);
+  await direct.store.getPlayer(rc, athleteId);
+  expect(direct.fetchJson).toHaveBeenCalled();
+  expect(sharedCache.size).toBe(1);
+});
 
 it.each([undefined, '459'])('serves the competition roster and verified appearances with roster hint %s', async hint => {
   const { store, fetchJson, loadSquad } = setup();
@@ -72,6 +173,68 @@ it.each([undefined, '459'])('serves the competition roster and verified appearan
   const calls = fetchJson.mock.calls.length;
   expect(await store.getPlayer(rc, athleteId, hint)).toBe(profile);
   expect(fetchJson).toHaveBeenCalledTimes(calls);
+});
+
+it('starts independent player and season reads while membership is pending', async () => {
+  const { store, fetchJson, loadSquad } = setup();
+  const read = loadSquad.getMockImplementation()!;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  loadSquad.mockImplementationOnce(async (scope, team) => { await gate; return read(scope, team); });
+  const profile = store.getPlayer(rc, athleteId, belgium.id);
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    const paths = fetchJson.mock.calls.map(([url]) => new URL(url).pathname.split('/').at(-1));
+    expect(paths).toEqual(expect.arrayContaining([athleteId, 'bio', 'eventlog', 'schedule']));
+    expect(paths).not.toContain('summary');
+  } finally {
+    release();
+    await profile;
+  }
+});
+
+it('shares simultaneous profiles and reports partial evidence to each caller', async () => {
+  const { store, fetchJson } = setup(false, 'bio');
+  const observers = [vi.fn(), vi.fn()];
+  const [first, second] = await Promise.all(observers.map(onDependencyFailure =>
+    withHealthContext({ onDependencyFailure }, () => store.getPlayer(rc, athleteId, belgium.id))));
+  expect(second).toBe(first);
+  const urls = fetchJson.mock.calls.map(([url]) => url);
+  expect(urls.length).toBe(new Set(urls).size);
+  for (const observe of observers) expect(observe).toHaveBeenCalledWith('espn', { code: 'partial' });
+});
+
+it('releases a failed shared read so a later request can recover', async () => {
+  const { store, fetchJson, loadSquad } = setup();
+  const read = fetchJson.getMockImplementation()!;
+  let available = false;
+  loadSquad.mockResolvedValue([]);
+  fetchJson.mockImplementation(async url => {
+    if (!available && new URL(url).pathname.endsWith('/athletes/' + athleteId)) throw new Error('Athlete lookup unavailable');
+    return read(url);
+  });
+  const observers = [vi.fn(), vi.fn()];
+  const results = await Promise.all(observers.map(onDependencyFailure =>
+    withHealthContext({ onDependencyFailure }, () => store.getPlayer(rc, athleteId, belgium.id))));
+  expect(results).toEqual([null, null]);
+  for (const observe of observers) expect(observe).toHaveBeenCalled();
+  available = true;
+  expect(await store.getPlayer(rc, athleteId, belgium.id)).toMatchObject({ name: 'Jérémy Doku' });
+});
+
+it('cancels outstanding strict profile dependencies when identity and membership are unavailable', async () => {
+  const cache = new TtlCache<unknown>();
+  cache.set('uefa-nations-league:2026-27:edition-teams', [], 60_000);
+  const optionalSignals: AbortSignal[] = [];
+  const store = createDataStore({ cache, propagateUnavailable: true, fetchJson: async (url, options) => {
+    if (new URL(url).pathname.endsWith('/athletes/' + athleteId)) throw new Error('Athlete lookup unavailable');
+    const signal = options!.signal;
+    optionalSignals.push(signal);
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  } });
+  await expect(store.getPlayer(rc, athleteId, belgium.id)).rejects.toThrow('Athlete lookup unavailable');
+  expect(optionalSignals).toHaveLength(2);
+  expect(optionalSignals.every(signal => signal.aborted)).toBe(true);
 });
 
 it('rejects a club event index returned for a national-team request and preserves partial evidence on cache hits', async () => {
@@ -149,4 +312,38 @@ it.each(['100', '105'])('checks only the latest five and fails closed when trans
     expect(summary).toHaveBeenCalledTimes(5);
     expect(fetchJson).toHaveBeenCalledTimes(2);
   }
+});
+
+it('reuses a completed team schedule for a teammate and refreshes it for a newly indexed match', async () => {
+  const teammates = [athleteId, '1234'];
+  const cache = new TtlCache<unknown>();
+  const events = ['101'];
+  let live = false;
+  const fetchJson = vi.fn(async (url: string) => {
+    if (url.includes('/eventlog')) return { $ref: url, events: { count: events.length, pageIndex: 1, pageCount: 1,
+      items: events.map(id => ({ event: { $ref: base + '/events/' + id }, teamId: belgium.id, played: true })) } };
+    if (url.includes('/schedule')) return { team: belgium, requestedSeason: season, events: events.map(id => {
+      const event = match(id);
+      if (live) event.competitions[0].status.type = { state: 'in', completed: false };
+      return event;
+    }) };
+    throw new Error('Unexpected lineup entry');
+  });
+  const summary = vi.fn(async () => ({ lineups: mapSummaryLineups({ rosters: [belgium, france].map(team => ({
+    team, roster: teammates.map(id => ({ athlete: { id }, starter: true, stats: [{ name: 'totalGoals', value: 0 }] })),
+  })) }, belgium.id, france.id) }));
+  const read = (id: string) => loadPlayerGameLog(rc, id, fetchJson, { teamId: belgium.id, appearances: 5 }, summary, undefined, cache);
+  expect((await read(teammates[0])).map(row => row.eventId)).toEqual(['101']);
+  expect((await read(teammates[1])).map(row => row.eventId)).toEqual(['101']);
+  const schedules = () => fetchJson.mock.calls.filter(([url]) => url.includes('/schedule'));
+  expect(schedules()).toHaveLength(1);
+  live = true;
+  events.push('102');
+  expect((await read(teammates[1]))[0]).toMatchObject({ eventId: '102', liveMatch: { state: 'live' } });
+  expect(schedules()).toHaveLength(2);
+  events.pop();
+  expect((await read(teammates[0]))[0]).toMatchObject({ eventId: '101', liveMatch: { state: 'live' } });
+  live = false;
+  expect((await read(teammates[0]))[0]).not.toHaveProperty('liveMatch');
+  expect(schedules()).toHaveLength(4);
 });

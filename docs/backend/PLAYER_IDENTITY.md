@@ -52,6 +52,12 @@ sides of the collision, never just the newcomer. Same name **and** same team:
 append shirt number after the abbr. Collisions across different competitions
 are not collisions; the slug is season-scoped.
 
+## Frontend lookup cache
+
+Ordinary ESPN reads share the identity rows for a verified set of edition entrants. The slug algorithm still runs with the caller’s team ordering and abbreviations, so the directory and profile resolve collisions consistently. Current profiles with complete enrichment have a separate 120-second cache. Sampled reader comparisons, selected-reader fallbacks and explicitly partial archive rosters retain their own lookup paths.
+
+The edition projection, full team rosters and current profiles use explicit versioned Next Data Cache keys across HTML and API builds. Bump the corresponding key version when changing a persisted shape, its validation or the meaning of its fields. The [response-time inventory](../RESPONSE_TIMES.md#player-profile-follow-up-november-29) contains the restart and stale-index checks.
+
 ## Stability
 
 - A published slug never changes. A player rename (marriage, transliteration

@@ -62,71 +62,51 @@ export default function StandingsLive({ live = true, hasLeaders = true, hasScore
   const standingsForm = useStandingsForm(apiBase, initialGroups, hasScores);
   const formTick = standingsForm.tick;
   const details = useMatchDetails(apiBase, 'standings-form');
-  const feedFailures = useRef<Record<string, boolean>>({
-    standings: false,
-    'top-scorers': false,
-    'top-assists': false,
-  });
+  // Monitor the two boards independently so existing feed health series and
+  // last-good rows survive a missing board in an otherwise valid response.
+  const feedFailures = useRef({ standings: false, 'top-scorers': false, 'top-assists': false });
 
-  // Keep standings and both leaderboards fresh (groups shift during the group
-  // stage; the boards change as goals go in). Three calls to our own API, but
-  // the two leaderboards read one cached upstream /statistics fetch between
-  // them.
   useEffect(() => {
     if (!live) return;
     let mounted = true;
-    // One descriptor per feed, so a third board costs a line rather than
-    // another copy of the fetch → track → parse → track sequence.
-    const feeds: { name: string; apply: (rows: unknown[]) => void }[] = [
-      // Empty groups mean the feed is momentarily blank, not that the table
-      // emptied — keep what we already show.
-      { name: 'standings', apply: (rows) => { if (rows.length) setGroups(rows as Group[]); } },
-      { name: 'top-scorers', apply: (rows) => setScorers(rows as StatLeader[]) },
-      { name: 'top-assists', apply: (rows) => setAssists(rows as StatLeader[]) },
-    ];
 
-    const activeFeeds = hasLeaders ? feeds : feeds.slice(0, 1);
+    async function read(path: string, signal: AbortSignal): Promise<{ body?: unknown; status?: number }> {
+      try {
+        const response = await fetch(`${apiBase}/${path}`, { cache: 'no-store', signal });
+        if (!response.ok) return { status: response.status };
+        return { body: await response.json() };
+      } catch {
+        return {};
+      }
+    }
+
+    function receivedRows<T>(feed: keyof typeof feedFailures.current, rows: unknown, status?: number): rows is T[] {
+      const ok = Array.isArray(rows);
+      if (ok && feedFailures.current[feed]) trackFeedRecovery(feed);
+      if (!ok && !feedFailures.current[feed]) trackFeedFailure(feed, status);
+      feedFailures.current[feed] = !ok;
+      return ok;
+    }
+
+    async function refreshStandings(signal: AbortSignal) {
+      const { body, status } = await read('standings', signal);
+      if (!mounted) return;
+      const rows = receivedRows<Group>('standings', body, status) ? body : undefined;
+      // A temporarily empty table keeps the last good standings on screen.
+      if (rows?.length) setGroups(rows);
+      formTick(rows);
+    }
+
+    async function refreshLeaders(signal: AbortSignal) {
+      const { body, status } = await read('leaders', signal);
+      if (!mounted) return;
+      const boards = body as { scorers?: unknown; assists?: unknown } | null | undefined;
+      if (receivedRows<StatLeader>('top-scorers', boards?.scorers, status)) setScorers(boards.scorers);
+      if (receivedRows<StatLeader>('top-assists', boards?.assists, status)) setAssists(boards.assists);
+    }
+
     async function poll(signal: AbortSignal) {
-      const responses = await Promise.allSettled(
-        activeFeeds.map((f) => fetch(`${apiBase}/${f.name}`, { cache: 'no-store', signal })),
-      );
-      if (!mounted) return;
-      responses.forEach((result, i) => {
-        const feed = feeds[i].name;
-        if (result.status === 'rejected') {
-          if (!feedFailures.current[feed]) {
-            trackFeedFailure(feed);
-            feedFailures.current[feed] = true;
-          }
-          return;
-        }
-        if (!result.value.ok && !feedFailures.current[feed]) {
-          trackFeedFailure(feed, result.value.status);
-          feedFailures.current[feed] = true;
-        }
-      });
-
-      const parsed = await Promise.allSettled(
-        responses.map((r) => (r.status === 'fulfilled' && r.value.ok ? r.value.json() : null)),
-      );
-      if (!mounted) return;
-      parsed.forEach((result, i) => {
-        const feed = feeds[i].name;
-        const value = result.status === 'fulfilled' ? result.value : null;
-        if (Array.isArray(value)) {
-          if (feedFailures.current[feed]) {
-            trackFeedRecovery(feed);
-            feedFailures.current[feed] = false;
-          }
-          feeds[i].apply(value);
-        } else if (!feedFailures.current[feed]) {
-          trackFeedFailure(feed);
-          feedFailures.current[feed] = true;
-        }
-      });
-      // Optional, so after the required feeds.
-      const standings = parsed[0].status === 'fulfilled' ? parsed[0].value : null;
-      formTick(Array.isArray(standings) ? standings as Group[] : undefined);
+      await Promise.all([refreshStandings(signal), hasLeaders && refreshLeaders(signal)]);
     }
     const stop = pollWhileVisible(poll, REFRESH_MS);
     return () => {

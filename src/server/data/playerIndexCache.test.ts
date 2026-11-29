@@ -1,0 +1,279 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { resolveSeason } from './competitions';
+import { competitionPlayerIndex, loadPlayerBySlug } from './playerIndex';
+import { espnIndexSources } from './playerIndexCache';
+import { createSelectedDataStore } from './sourceSelection';
+import { createDataStore } from './store';
+import { TtlCache } from './cache';
+import { ReaderFailure } from './readerTransport';
+import type { DataStore } from './store';
+import type { PlayerProfile, SquadPlayer } from './types';
+
+// Like the Data Cache, share only serialized successful results between instances.
+const dataCache = vi.hoisted(() => new Map<string, string>());
+const writtenAt = vi.hoisted(() => new Map<string, number>());
+vi.mock('next/cache', async () => {
+  const { AsyncLocalStorage } = await import('node:async_hooks');
+  const scope = new AsyncLocalStorage<boolean>();
+  return {
+  unstable_cache: (load: (...args: unknown[]) => Promise<unknown>, key: unknown, options: { revalidate: number }) => async (...args: unknown[]) => {
+    const address = JSON.stringify([load.toString(), key, args]);
+    const update = async () => {
+      const value = await scope.run(true, load, ...args);
+      dataCache.set(address, JSON.stringify(value));
+      writtenAt.set(address, Date.now());
+      return value;
+    };
+    const hit = dataCache.get(address);
+    if (!hit || scope.getStore()) return update();
+    if (Date.now() - writtenAt.get(address)! > options.revalidate * 1000) void update().catch(() => {});
+    return JSON.parse(hit);
+  },
+};
+});
+
+const rc = resolveSeason('premier-league')!;
+const clubs = ['1', '2'].map(id => ({ id, name: 'Club ' + id, abbr: 'C' + id, crestUrl: null }));
+const athlete = (id: string, name: string): SquadPlayer => ({
+  id, name, jersey: 7, position: 'FW', age: 25, headshotUrl: 'omit-this-photo', stats: null, nationality: null,
+});
+function espn() {
+  const squads: Record<string, SquadPlayer[]> = { '1': [athlete('11', 'Alex'), athlete('12', 'Transfer')], '2': [athlete('21', 'Álex'), athlete('12', 'Transfer')] };
+  const store = {
+    getEditionTeams: vi.fn(async () => clubs),
+    getSquad: vi.fn(async (_rc: typeof rc, id: string) => squads[id]),
+    getPlayer: vi.fn(async () => null as PlayerProfile | null),
+  };
+  const source = store as unknown as DataStore;
+  espnIndexSources.add(source);
+  return { store, source };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-11-29T23:59:10Z'));
+  dataCache.clear();
+  writtenAt.clear();
+});
+afterEach(() => vi.useRealTimers());
+
+it('shares the directory with another instance’s unsampled profile lookup and rechecks the entrants', async () => {
+  const first = espn(), second = espn();
+  const directory = await competitionPlayerIndex(rc, first.source);
+  expect(first.store.getSquad).toHaveBeenCalledTimes(2);
+  expect(directory.byProvider.get('11')).toBe('alex-c1');
+  expect(directory.byProvider.get('21')).toBe('alex-c2');
+  expect(directory.directory.players).toHaveLength(3);
+  const control = createSelectedDataStore({ source: 'compare', espn: second.source, reader: () => { throw Error('unexpected'); }, comparePercent: 0 });
+  await loadPlayerBySlug(rc, 'transfer', control);
+  expect(second.store.getEditionTeams).toHaveBeenCalledOnce();
+  expect(second.store.getSquad).not.toHaveBeenCalled();
+  expect(second.store.getPlayer).toHaveBeenCalledWith(rc, '12', '1', undefined);
+  expect([...dataCache.values()].join('')).not.toContain('omit-this-photo');
+
+  second.store.getEditionTeams.mockResolvedValue([clubs[1]]);
+  expect((await competitionPlayerIndex(rc, second.source)).byProvider.get('21')).toBe('alex');
+  expect(second.store.getSquad).toHaveBeenCalledTimes(1);
+});
+
+it('serves known stale links immediately and joins one refresh for a new signing and true misses', async () => {
+  const first = espn(), next = espn();
+  await competitionPlayerIndex(rc, first.source);
+  vi.setSystemTime(new Date('2026-11-30T00:05:00Z'));
+  let finish!: () => void;
+  const hold = new Promise<void>(resolve => { finish = resolve; });
+  next.store.getSquad.mockImplementation(async (_rc, id) => {
+    await hold;
+    return [id === '2' ? athlete('42', 'New Signing') : athlete('12', 'Transfer')];
+  });
+  await loadPlayerBySlug(rc, 'transfer', next.source);
+  expect(next.store.getPlayer).toHaveBeenCalledWith(rc, '12', '1', undefined);
+  next.store.getPlayer.mockResolvedValue({ id: '42', name: 'New Signing' } as PlayerProfile);
+  const requests = Promise.allSettled(['new-signing', 'missing-one', 'missing-two'].map(slug => loadPlayerBySlug(rc, slug, next.source)));
+  const caller = new AbortController();
+  const cancelled = Promise.allSettled([loadPlayerBySlug(rc, 'cancelled', next.source, caller.signal)]);
+  await vi.advanceTimersByTimeAsync(0);
+  caller.abort();
+  const [stopped] = await cancelled;
+  finish();
+  expect(stopped).toMatchObject({ status: 'rejected', reason: { name: 'AbortError' } });
+  expect(next.store.getSquad).toHaveBeenCalledTimes(2);
+  expect(await requests).toEqual([
+    { status: 'fulfilled', value: { id: '42', name: 'New Signing' } },
+    { status: 'fulfilled', value: null },
+    { status: 'fulfilled', value: null },
+  ]);
+  expect(next.store.getPlayer).toHaveBeenCalledWith(rc, '42', '2', undefined);
+  expect(next.store.getSquad).toHaveBeenCalledTimes(2);
+});
+
+it('propagates the refresh outage for an unverified miss and leaves the last good snapshot intact', async () => {
+  const first = espn(), next = espn();
+  await competitionPlayerIndex(rc, first.source);
+  const snapshots = [...dataCache.values()];
+  vi.setSystemTime(new Date('2026-11-30T00:05:00Z'));
+  const outage = new Error('roster provider offline');
+  next.store.getSquad.mockRejectedValue(outage);
+  await expect(loadPlayerBySlug(rc, 'missing', next.source)).rejects.toBe(outage);
+  expect([...dataCache.values()]).toEqual(snapshots);
+  expect(next.store.getSquad).toHaveBeenCalledTimes(2);
+});
+
+it('retries incomplete directories and retains the cause of an unverified missing slug', async () => {
+  const first = espn(), second = espn();
+  const outage = new Error('squad unavailable');
+  first.store.getSquad.mockRejectedValueOnce(outage);
+  await expect(loadPlayerBySlug(rc, 'unknown', first.source)).rejects.toBe(outage);
+  expect(dataCache.size).toBe(0);
+  first.store.getSquad.mockResolvedValueOnce([]);
+  const partial = await competitionPlayerIndex(rc, first.source);
+  expect(partial.directory.teamsWithRoster).toBe(1);
+  expect(dataCache.size).toBe(0);
+  expect((await competitionPlayerIndex(rc, second.source)).directory.teamsWithRoster).toBe(2);
+  expect(second.store.getSquad).toHaveBeenCalledTimes(2);
+});
+
+it('isolates unregistered stores from the persistent ESPN index', async () => {
+  const first = espn(), other = espn();
+  espnIndexSources.delete(other.source);
+  await competitionPlayerIndex(rc, first.source);
+  other.store.getSquad.mockResolvedValue([athlete('99', 'Reader')]);
+  expect((await competitionPlayerIndex(rc, other.source)).bySlug.has('reader')).toBe(true);
+  expect(other.store.getSquad).toHaveBeenCalledTimes(2);
+});
+
+it('coalesces a cold fill and lets an optional caller leave without cancelling the profile', async () => {
+  const { store, source } = espn();
+  let finish!: () => void;
+  const hold = new Promise<void>(resolve => { finish = resolve; });
+  store.getSquad.mockImplementation(async (_rc, id) => {
+    await hold;
+    return [athlete(id, 'Player ' + id)];
+  });
+  const optional = new AbortController();
+  const leaving = competitionPlayerIndex(rc, source, optional.signal);
+  const profile = competitionPlayerIndex(rc, source);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(store.getSquad).toHaveBeenCalledTimes(2);
+  optional.abort();
+  await expect(leaving).rejects.toThrow(/abort/i);
+  finish();
+  expect((await profile).directory.players).toHaveLength(2);
+  expect(dataCache.size).toBe(1);
+});
+
+it('never fills from an abandoned caller or turns an empty club into a verified player 404', async () => {
+  const { store, source } = espn();
+  let finish!: () => void;
+  const hold = new Promise<void>(resolve => { finish = resolve; });
+  const entrants = Array.from({ length: 8 }, (_, i) => ({ ...clubs[0], id: String(i) }));
+  store.getEditionTeams.mockResolvedValue(entrants);
+  store.getSquad.mockImplementation(async () => { await hold; return []; });
+  const caller = new AbortController();
+  const leaving = competitionPlayerIndex(rc, source, caller.signal);
+  await vi.advanceTimersByTimeAsync(0);
+  caller.abort();
+  await expect(leaving).rejects.toThrow(/abort/i);
+  finish();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(store.getSquad).toHaveBeenCalledTimes(4);
+  expect(dataCache.size).toBe(0);
+  await expect(loadPlayerBySlug(rc, 'unknown', source)).rejects.toThrow(/roster/);
+});
+
+it('preserves transfer precedence after standings reorder without re-reading rosters', async () => {
+  const { store, source } = espn();
+  await competitionPlayerIndex(rc, source);
+  store.getEditionTeams.mockResolvedValue([...clubs].reverse());
+  await loadPlayerBySlug(rc, 'transfer', source);
+  expect(store.getPlayer).toHaveBeenCalledWith(rc, '12', '2', undefined);
+  expect(store.getSquad).toHaveBeenCalledTimes(2);
+});
+
+it('continues to compare real roster reads on a sample and in the budgeted reader fallback', async () => {
+  const baseline = espn(), reader = espn();
+  await competitionPlayerIndex(rc, baseline.source);
+  baseline.store.getSquad.mockClear();
+  const sample = createSelectedDataStore({ source: 'compare', espn: baseline.source, reader: () => reader.source, comparePercent: 100 });
+  await competitionPlayerIndex(rc, sample);
+  expect(reader.store.getSquad).toHaveBeenCalledTimes(2);
+  expect(baseline.store.getSquad).toHaveBeenCalledTimes(2);
+
+  baseline.store.getSquad.mockClear();
+  reader.store.getEditionTeams.mockRejectedValue(new ReaderFailure('unavailable'));
+  const selected = createSelectedDataStore({ source: 'reader', espn: baseline.source, reader: () => reader.source });
+  await competitionPlayerIndex(rc, selected);
+  expect(baseline.store.getSquad).toHaveBeenCalledTimes(2);
+});
+
+it('reports the failed ESPN control read even when the directory can display other clubs', async () => {
+  const store = createDataStore({ cache: new TtlCache(), fetchJson: async () => { throw Error('unexpected'); },
+    loadSquad: async (_rc, id) => id === '1' ? [athlete('11', 'Alex')] : [],
+  });
+  const source = { ...store, getEditionTeams: async () => clubs };
+  espnIndexSources.add(source);
+  const events = vi.fn();
+  const control = createSelectedDataStore({ source: 'compare', espn: source, reader: () => { throw Error('unexpected'); },
+    comparePercent: 0, onComparison: events });
+  expect((await competitionPlayerIndex(rc, control)).directory.teamsWithRoster).toBe(1);
+  expect(events).toHaveBeenCalledWith(expect.objectContaining({ endpoint: 'getSquad', outcome: 'control_error', espnError: 'partial' }));
+  expect(dataCache.size).toBe(0);
+});
+
+it('joins a cache-initiated refresh even when the local age still looks fresh', async () => {
+  const first = espn(), next = espn();
+  await competitionPlayerIndex(rc, first.source);
+  for (const key of writtenAt.keys()) writtenAt.set(key, Date.now() - 301_000);
+  next.store.getSquad.mockResolvedValue([athlete('43', 'Another Signing')]);
+  await loadPlayerBySlug(rc, 'another-signing', next.source);
+  expect(next.store.getPlayer).toHaveBeenCalledWith(rc, '43', '1', undefined);
+  expect(next.store.getSquad).toHaveBeenCalledTimes(2);
+});
+
+it('retries only the unavailable club, including across workers, and expires each original verification', async () => {
+  const start = Date.parse('2026-11-29T12:00:00Z');
+  vi.setSystemTime(start);
+  const entrants = Array.from({ length: 20 }, (_, i) => ({ ...clubs[0], id: String(i + 1) }));
+  const reads: string[] = [];
+  let offline = true;
+  let changed = false;
+  vi.stubGlobal('fetch', async (input: string) => {
+    const id = new URL(input).pathname.split('/').at(-2)!;
+    reads.push(id);
+    if (id === '20' && offline) return new Response(null, { status: 503 });
+    return Response.json({ status: 'success', team: { id }, league: { slug: 'eng.1' }, season: { year: 2026 },
+      athletes: [{ id, displayName: changed && id === '1' ? 'New Signing' : 'Player ' + id }],
+    });
+  });
+  async function freshWorker() {
+    vi.resetModules();
+    const { espnDataStore } = await import('./store');
+    const { espnIndexSources } = await import('./playerIndexCache');
+    const { competitionPlayerIndex } = await import('./playerIndex');
+    const source = { ...espnDataStore, getEditionTeams: async () => entrants };
+    espnIndexSources.add(source);
+    return () => competitionPlayerIndex(rc, source);
+  }
+  try {
+    let directory = await freshWorker();
+    expect((await directory()).directory.teamsWithRoster).toBe(19);
+    expect(reads.splice(0)).toHaveLength(20);
+    vi.setSystemTime(start + 1_000);
+    expect((await directory()).directory.teamsWithRoster).toBe(19);
+    expect(reads.splice(0)).toEqual(['20']);
+    directory = await freshWorker();
+    expect((await directory()).directory.teamsWithRoster).toBe(19);
+    expect(reads.splice(0)).toEqual(['20']);
+    vi.setSystemTime(start + 240_000);
+    offline = false;
+    expect((await directory()).directory.teamsWithRoster).toBe(20);
+    expect(reads.splice(0)).toEqual(['20']);
+    vi.setSystemTime(start + 301_000);
+    changed = true;
+    // The aggregate was stored only a minute ago; its first 19 clubs are older.
+    expect((await directory()).bySlug.get('new-signing')?.providerId).toBe('1');
+    expect(reads.splice(0).sort()).toEqual(entrants.slice(0, 19).map(team => team.id).sort());
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

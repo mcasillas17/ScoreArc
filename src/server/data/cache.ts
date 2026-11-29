@@ -5,6 +5,10 @@ export class TtlCache<T> {
 
   constructor(private now: () => number = () => Date.now()) {}
 
+  delete(key: string): void {
+    this.store.delete(key);
+  }
+
   get(key: string): T | undefined {
     const entry = this.store.get(key);
     if (!entry) return undefined;
