@@ -120,7 +120,14 @@ The default ESPN budgets above and frontend response/cache envelopes are unchang
 
 ## Refresh
 
-`StandingsLive`'s existing 30-second poll calls `tick`. Form refetches only when:
+Every 30 seconds a visible live standings page refreshes the table. Editions with
+leaderboards also request `GET /api/{comp}/{season}/leaders`, which reads both
+boards and resolves player links once. Its response is `{ scorers, assists }`,
+with the same row arrays served by `/top-scorers` and `/top-assists`. Each
+board retains its existing failure and recovery events. The table can update as
+soon as its own response arrives.
+
+The standings refresh calls `tick`. Form refetches only when:
 
 1. the first answer has been held for 150 seconds: once, without a notice, because it
    may predate the server-rendered table;

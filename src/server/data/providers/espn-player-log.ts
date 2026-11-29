@@ -1,4 +1,5 @@
 import type { CompetitionSeason } from '../competitions';
+import type { TtlCache } from '../cache';
 import type { GameLogRow, Match, MatchSummaryData } from '../types';
 import type { ScoreboardFetchJson } from '../scoreboardWindow';
 import { teamScheduleUrl, athleteEventLogUrl, athleteLineupEntryUrl } from '../endpoints';
@@ -67,16 +68,18 @@ function gameLogRow(match: Match, teamId: string, playerId: string, summary: Pic
   };
 }
 
-export async function loadPlayerGameLog(rc: CompetitionSeason, id: string, fetchJson: ScoreboardFetchJson,
-  roster: { teamId: string; appearances: number | null } | null,
-  summary: (rc: CompetitionSeason, event: string, home: string, away: string, signal: AbortSignal) => Promise<Pick<MatchSummaryData, 'lineups'>>,
-  signal = AbortSignal.timeout(3_000),
-) {
-  const options = { signal, maxBytes: 4 * 1024 * 1024 };
-  const slug = rc.competition.espnSlug;
-  const { played, ambiguous } = indexedEvents(await fetchJson(athleteEventLogUrl(slug, providerYear(rc.season), id), options), rc, id);
-  const teams = [...new Set(played.values())];
-  if (teams.length > 4) return incomplete();
+type PlayerSchedule = Map<string, { match: Match; inPhase: boolean }>;
+
+async function playerSchedule(rc: CompetitionSeason, team: string, played: Map<string, string>,
+  fetchJson: ScoreboardFetchJson, signal: AbortSignal, cache?: TtlCache<unknown>): Promise<PlayerSchedule> {
+  const key = `${rc.competition.id}:${rc.season.id}:player-results:${team}`;
+  const cached = cache?.get(key) as PlayerSchedule | undefined;
+  const coversPlayed = (schedule: PlayerSchedule) => [...played].every(([id, side]) => side !== team || schedule.has(id));
+  // A newly indexed appearance can arrive before the previous result expires.
+  if (cached) {
+    if (coversPlayed(cached)) return cached;
+    cache?.delete(key);
+  }
   const phase = editionPhase(rc.season);
   const year = providerYear(rc.season);
   // Split competitions share a provider year. Its unfiltered schedule includes
@@ -84,24 +87,51 @@ export async function loadPlayerGameLog(rc: CompetitionSeason, id: string, fetch
   const yearScope = phase ? { ...rc, season: { ...rc.season, id: String(year), phase: undefined,
     startsAt: `${year}-01-01T00:00:00Z`, endsAt: `${year + 2}-01-01T00:00:00Z` } } : rc;
   const otherPhase = phase === 'apertura' ? 'clausura' : phase === 'clausura' ? 'apertura' : undefined;
+  const raw = await fetchJson(teamScheduleUrl(rc.competition.espnSlug, team, false, yearScope.season), { signal, maxBytes: 4 * 1024 * 1024 });
+  const schedule = mapScopedTeamSchedule(raw, yearScope, team);
+  if (!schedule.available || !object(raw) || !Array.isArray(raw.events)) return incomplete();
+  const events = new Map(raw.events.filter(object).map(event => [event.id, event]));
+  if (events.size !== raw.events.length) return incomplete();
+  const verified: PlayerSchedule = new Map();
+  for (const match of schedule.matches) {
+    const event = events.get(match.id);
+    if (!event || !object(event.season)) continue;
+    const season = { ...event.season, type: event.seasonType };
+    const inPhase = !phase || !seasonIssue(season, rc.season);
+    if ((!inPhase && (!otherPhase || seasonIssue(season, { ...rc.season, phase: otherPhase }))) ||
+        match.state === 'scheduled' || (inPhase && !datedInEdition(match.kickoff, rc.season))) continue;
+    verified.set(match.id, { match, inPhase });
+  }
+  // The caller requires evidence for every played event. Share only complete,
+  // settled schedules; live scores and malformed results must be read again.
+  if (verified.size === events.size && verified.size > 0 && coversPlayed(verified) && schedule.matches.every(match => match.state === 'finished')) {
+    cache?.set(key, verified, 60_000);
+  }
+  return verified;
+}
+
+type RosterEvidence = { teamId: string; appearances: number | null } | null;
+
+export async function loadPlayerGameLog(rc: CompetitionSeason, id: string, fetchJson: ScoreboardFetchJson,
+  rosterEvidence: RosterEvidence | Promise<RosterEvidence>,
+  summary: (rc: CompetitionSeason, event: string, home: string, away: string, signal: AbortSignal) => Promise<Pick<MatchSummaryData, 'lineups'>>,
+  signal = AbortSignal.timeout(3_000), cache?: TtlCache<unknown>,
+) {
+  const options = { signal, maxBytes: 4 * 1024 * 1024 };
+  const slug = rc.competition.espnSlug;
+  const { played, ambiguous } = indexedEvents(await fetchJson(athleteEventLogUrl(slug, providerYear(rc.season), id), options), rc, id);
+  const teams = [...new Set(played.values())];
+  if (teams.length > 4) return incomplete();
   const accounted = new Set<string>();
   const schedules = await Promise.all(teams.map(async team => {
-    const raw = await fetchJson(teamScheduleUrl(slug, team, false, yearScope.season), options);
-    const schedule = mapScopedTeamSchedule(raw, yearScope, team);
-    if (!schedule.available || !object(raw) || !Array.isArray(raw.events)) return incomplete();
-    const events = new Map(raw.events.filter(object).map(event => [event.id, event]));
-    if (events.size !== raw.events.length) return incomplete();
-    return schedule.matches.filter(match => {
-      if (played.get(match.id) !== team) return false;
-      const event = events.get(match.id);
-      if (!event || !object(event.season)) return incomplete();
-      const season = { ...event.season, type: event.seasonType };
-      const inPhase = !phase || !seasonIssue(season, rc.season);
-      if ((!inPhase && (!otherPhase || seasonIssue(season, { ...rc.season, phase: otherPhase }))) ||
-          match.state === 'scheduled' || (inPhase && !datedInEdition(match.kickoff, rc.season))) return incomplete();
-      accounted.add(match.id);
-      return inPhase;
-    });
+    const schedule = await playerSchedule(rc, team, played, fetchJson, signal, cache);
+    const matches: Match[] = [];
+    for (const [id, row] of schedule) {
+      if (played.get(id) !== team) continue;
+      accounted.add(id);
+      if (row.inPhase) matches.push(row.match);
+    }
+    return matches;
   }));
   const matches = schedules.flat().sort((a, b) => Date.parse(b.kickoff) - Date.parse(a.kickoff) || b.id.localeCompare(a.id));
   if (accounted.size !== played.size) return incomplete();
@@ -109,6 +139,8 @@ export async function loadPlayerGameLog(rc: CompetitionSeason, id: string, fetch
   // the small lineup entries before fetching a full summary. Stop at five
   // appearances and cap a cold search through a long run on the bench.
   const rows: GameLogRow[] = [];
+  const roster = await rosterEvidence;
+  signal.throwIfAborted();
   const regular = roster && teams.length === 1 && teams[0] === roster.teamId &&
     roster.appearances !== null && roster.appearances >= 5 && roster.appearances >= matches.length - 2;
   const recent = regular ? matches.splice(0, 5) : [];

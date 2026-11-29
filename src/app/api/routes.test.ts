@@ -37,6 +37,31 @@ const mx = { comp: 'liga-mx', season: '2026-apertura' };
 const get = async (query: string, params = mx) =>
   (await route()).GET(new Request(`http://x/api/matches${query}`), { params: Promise.resolve(params) });
 
+const getBothBoards = async (params = mx) => (await import('./[comp]/[season]/leaders/route')).GET(
+  new Request('http://x/api/leaders'), { params: Promise.resolve(params) },
+);
+
+it('serves both boards from one leaders read and one slug lookup under the standard CDN policy', async () => {
+  const row = { rank: 1, player: 'Test player', athleteId: '11', teamId: null, teamAbbr: 'FC', teamName: 'Test FC',
+    teamCrestUrl: null, value: 4, matches: 2 };
+  const board = vi.spyOn(dataStore, 'getLeaders').mockResolvedValue({ scorers: [row], assists: [{ ...row, value: 2 }] });
+  const teams = vi.spyOn(dataStore, 'getEditionTeams').mockResolvedValue([]);
+  const response = await getBothBoards();
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('public, max-age=0, s-maxage=60, stale-while-revalidate=300');
+  expect(await response.json()).toEqual({ scorers: [{ ...row, playerSlug: null }], assists: [{ ...row, value: 2, playerSlug: null }] });
+  expect(board).toHaveBeenCalledOnce();
+  expect(teams).toHaveBeenCalledOnce();
+});
+
+it('requires the edition leaders resource before requesting the combined boards', async () => {
+  const read = vi.spyOn(dataStore, 'getLeaders');
+  const scope = competitions.resolveSeason(mx.comp, mx.season)!;
+  vi.spyOn(competitions, 'resolveSeason').mockReturnValueOnce({ ...scope, season: { ...scope.season, resources: ['scores'] } });
+  expect((await getBothBoards()).status).toBe(404);
+  expect(read).not.toHaveBeenCalled();
+});
+
 it('returns the unknown-season response for an unpublished scope or unsupported resource without a source read', async () => {
   const { GET } = await import('./[comp]/[season]/top-scorers/route');
   const read = vi.spyOn(dataStore, 'getLeaders');
@@ -172,6 +197,15 @@ const migratedRouteCases = [
       new Request('http://x/api/nope/2026/team/mex-america'),
       { params: Promise.resolve({ comp: 'nope', season: '2026', teamId: 'mex-america' }) },
     ),
+  },
+  {
+    name: 'both leaderboards',
+    telemetry: 'leaders',
+    comp: mx.comp,
+    season: mx.season,
+    rejectProvider: () => vi.spyOn(dataStore, 'getLeaders').mockRejectedValueOnce(sensitiveProviderFailure),
+    getValid: () => getBothBoards(),
+    getMissing: () => getBothBoards({ comp: 'nope', season: '2026' }),
   },
   {
     name: 'top assists',

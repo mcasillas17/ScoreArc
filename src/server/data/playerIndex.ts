@@ -1,8 +1,9 @@
 import { supportsResource, type CompetitionSeason } from './competitions';
-import type { MatchSummaryData, PlayerProfile } from './types';
+import type { MatchSummaryData, PlayerProfile, Team } from './types';
 import { dataStore, type DataStore } from './store';
 import { buildSlugMap, isValidPlayerSlug, type ResolvedPlayer, type SlugEntry } from './playerIdentity';
 import { mapConcurrent } from './mapConcurrent';
+import { espnIndexRosters, espnIndexSources, type RosterIdentity } from './playerIndexCache';
 import { ReaderFailure } from './readerTransport';
 import { isSampledComparisonStore } from './readerComparison';
 import { isReaderOperationStore, runDataOperation } from './sourceSelection';
@@ -17,6 +18,8 @@ export interface DirectoryPlayer {
 }
 
 interface PlayerIndex {
+  /** A stale miss must await verified memberships before returning a 404. */
+  confirm?: () => Promise<PlayerIndex>;
   directory: { players: DirectoryPlayer[]; totalTeams: number; teamsWithRoster: number };
   /** URL slug -> the player, for resolving a page request. */
   bySlug: Map<string, ResolvedPlayer>;
@@ -42,9 +45,9 @@ export function loadPlayerBySlug(
     // A missing squad cannot invalidate a player found on a verified roster. If
     // the slug is absent, an unavailable squad could still contain that player.
     let unavailable: { error: unknown } | undefined;
-    const index = await competitionPlayerIndex(rc, source, signal, error => {
+    let index = await competitionPlayerIndex(rc, source, signal, error => {
       signal?.throwIfAborted();
-      if (rc.season.archiveRosters && missingArchiveRoster(error)) {
+      if (rc.season.archiveRosters ? missingArchiveRoster(error) : espnIndexSources.has(source)) {
         unavailable ??= { error };
         return;
       }
@@ -55,13 +58,14 @@ export function loadPlayerBySlug(
       }
       unavailable ??= { error };
     });
+    if (index.confirm && !index.bySlug.has(slug)) index = await index.confirm();
     const resolved = index.bySlug.get(slug);
     if (!resolved) {
       if (unavailable) throw unavailable.error;
       return null;
     }
     const teamId = index.directory.players.find(player => player.slug === slug)?.teamId;
-    return source.getPlayer(rc, resolved.providerId, teamId);
+    return source.getPlayer(rc, resolved.providerId, teamId, signal);
   }, signal);
 }
 
@@ -118,46 +122,62 @@ export async function competitionPlayerIndex(
 ): Promise<PlayerIndex> {
   return runDataOperation(store, async (source) => {
     const teams = await source.getEditionTeams(rc);
-    const squads = await mapConcurrent(teams, 4, async team => {
+    // A published archive can deliberately cover only a few clubs. Its verified
+    // squads stay reusable even when the edition can never be complete.
+    const shared = espnIndexSources.has(source) && !rc.season.archiveRosters && teams.length > 0;
+    const snapshot = shared ? await espnIndexRosters(rc, teams, source, signal) : undefined;
+    if (onSquadError) snapshot?.errors.forEach(onSquadError);
+    const squads = snapshot?.squads ?? await mapConcurrent(teams, 4, async team => {
       signal?.throwIfAborted();
-      const squad = await source.getSquad(rc, team.id).catch(error => {
+      return source.getSquad(rc, team.id).catch(error => {
         if (onSquadError) onSquadError(error);
         else if (!rc.season.archiveRosters || !missingArchiveRoster(error)) throw error;
         return [];
       });
-      return { team, squad };
     });
 
-    const entries: SlugEntry[] = [];
-    const seenAthletes = new Map<string, Omit<DirectoryPlayer, 'slug'>>();
-    for (const { team, squad } of squads) {
-      for (const player of squad) {
-        // The same belt-and-suspenders at athlete level: a player listed on two
-        // rosters (mid-window transfer) is one identity, not a collision.
-        if (seenAthletes.has(player.id)) continue;
-        seenAthletes.set(player.id, {
-          name: player.name, teamName: team.name, teamAbbr: team.abbr, teamId: team.id, crestUrl: team.crestUrl,
-        });
-        entries.push({
-          name: player.name,
-          providerId: player.id,
-          teamAbbr: team.abbr,
-          jersey: player.jersey != null ? String(player.jersey) : null,
-        });
-      }
-    }
-
-    const bySlug = buildSlugMap(entries);
-    const byProvider = new Map<string, string>();
-    for (const [slug, player] of Array.from(bySlug.entries())) {
-      byProvider.set(player.providerId, slug);
-    }
-    return { bySlug, byProvider, directory: {
-      players: Array.from(seenAthletes, ([id, player]) => ({ ...player, slug: byProvider.get(id) ?? null })),
-      totalTeams: teams.length,
-      teamsWithRoster: squads.filter(({ squad }) => squad.length > 0).length,
-    } };
+    const index = buildPlayerIndex(teams, squads);
+    const confirm = snapshot?.confirm;
+    if (confirm) index.confirm = async () => {
+      const latest = await confirm();
+      if (onSquadError) latest.errors.forEach(onSquadError);
+      return buildPlayerIndex(teams, latest.squads);
+    };
+    return index;
   }, signal);
+}
+
+function buildPlayerIndex(teams: Team[], squads: RosterIdentity[][]): PlayerIndex {
+  const entries: SlugEntry[] = [];
+  const seenAthletes = new Map<string, Omit<DirectoryPlayer, 'slug'>>();
+  for (const [teamIndex, squad] of squads.entries()) {
+    const team = teams[teamIndex];
+    for (const player of squad) {
+      // The same belt-and-suspenders at athlete level: a player listed on two
+      // rosters (mid-window transfer) is one identity, not a collision.
+      if (seenAthletes.has(player.id)) continue;
+      seenAthletes.set(player.id, {
+        name: player.name, teamName: team.name, teamAbbr: team.abbr, teamId: team.id, crestUrl: team.crestUrl,
+      });
+      entries.push({
+        name: player.name,
+        providerId: player.id,
+        teamAbbr: team.abbr,
+        jersey: player.jersey != null ? String(player.jersey) : null,
+      });
+    }
+  }
+
+  const bySlug = buildSlugMap(entries);
+  const byProvider = new Map<string, string>();
+  for (const [slug, player] of Array.from(bySlug.entries())) {
+    byProvider.set(player.providerId, slug);
+  }
+  return { bySlug, byProvider, directory: {
+    players: Array.from(seenAthletes, ([id, player]) => ({ ...player, slug: byProvider.get(id) ?? null })),
+    totalTeams: teams.length,
+    teamsWithRoster: squads.filter(squad => squad.length > 0).length,
+  } };
 }
 
 /**

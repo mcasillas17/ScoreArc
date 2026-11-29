@@ -3,7 +3,7 @@ function endpointFor(path: string) {
   const parts = path.split('?', 1)[0].replace(/\/$/, '').split('/');
   if (parts[1] !== 'api') return;
   if (parts.length === 3 && parts[2] === 'og') return 'og';
-  if (parts.length === 5 && ['matches', 'bracket', 'news', 'standings', 'top-scorers', 'top-assists'].includes(parts[4])) return parts[4];
+  if (parts.length === 5 && ['matches', 'bracket', 'news', 'standings', 'leaders', 'top-scorers', 'top-assists'].includes(parts[4])) return parts[4];
   if (parts.length === 6 && parts[4] === 'standings' && parts[5] === 'form') return 'standings-form';
   if (parts.length === 6 && ['match', 'team', 'player'].includes(parts[4])) return parts[4] === 'match' ? 'match-summary' : parts[4];
   return 'unmatched';

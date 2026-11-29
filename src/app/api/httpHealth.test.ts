@@ -8,7 +8,7 @@ vi.mock('next/og', () => ({ ImageResponse: class extends Response {
 } }));
 
 const endpoints: Record<string, string> = {
-  bracket: 'bracket', 'match/[id]': 'match-summary', matches: 'matches', news: 'news',
+  bracket: 'bracket', leaders: 'leaders', 'match/[id]': 'match-summary', matches: 'matches', news: 'news',
   'player/[playerSlug]': 'player', standings: 'standings', 'standings/form': 'standings-form',
   'team/[teamId]': 'team', 'top-assists': 'top-assists', 'top-scorers': 'top-scorers', og: 'og',
 };

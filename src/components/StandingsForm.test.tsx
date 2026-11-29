@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@/i18n/I18nProvider';
-import type { Group, Match, Standing, Team } from '@/server/data/types';
+import type { Group, Match, Standing, StatLeader, Team } from '@/server/data/types';
 import type { StandingsForm } from '@/server/data/standingsForm';
 import { trackFeedFailure, trackFeedRecovery } from '@/lib/telemetry/client';
 import StandingsLive from './StandingsLive';
@@ -54,6 +54,7 @@ beforeEach(() => {
     }
     if (url.includes('/match/')) return json({ scorers: [] });
     if (url.endsWith('/standings')) return json(groups);
+    if (url.endsWith('/leaders')) return json({ scorers: [], assists: [] });
     return json([]);
   });
   vi.stubGlobal('fetch', fetcher);
@@ -67,6 +68,59 @@ function mount(locale: 'en' | 'es' = 'en', tables = groups) {
   </I18nProvider>);
 }
 const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+
+it('refreshes both boards with one request and keeps the last good rows and feed telemetry on failure', async () => {
+  const leader = (player: string): StatLeader => ({ rank: 1, athleteId: null, teamId: null, player, teamAbbr: 'A',
+    teamName: 'Austin FC', teamCrestUrl: null, value: 2, matches: 1 });
+  const boards = { scorers: [leader('First scorer')], assists: [leader('First assister')] };
+  let leadersResponse = json(boards);
+  fetcher.mockImplementation(async (url: string) => url.endsWith('/standings') ? json(groups) : leadersResponse);
+  render(<I18nProvider locale="en">
+    <StandingsLive initialGroups={groups} initialScorers={[]} initialAssists={[]} apiBase={API} hasScores={false} />
+  </I18nProvider>);
+  await tick();
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([`${API}/standings`, `${API}/leaders`]);
+  expect(screen.getByText('First scorer')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /assists/i }));
+  expect(screen.getByText('First assister')).toBeTruthy();
+
+  leadersResponse = json(null, false, 502);
+  await tick(); await tick();
+  expect(screen.getByText('First assister')).toBeTruthy();
+  expect(vi.mocked(trackFeedFailure).mock.calls).toEqual([['top-scorers', 502], ['top-assists', 502]]);
+  leadersResponse = json({ scorers: [], assists: [leader('Next assister')] });
+  await tick();
+  expect(screen.getByText('Next assister')).toBeTruthy();
+  expect(vi.mocked(trackFeedRecovery).mock.calls).toEqual([['top-scorers'], ['top-assists']]);
+});
+
+it('skips the leaderboards for editions without the leaders resource', async () => {
+  render(<I18nProvider locale="en">
+    <StandingsLive initialGroups={groups} initialScorers={[]} initialAssists={[]} apiBase={API} hasLeaders={false} hasScores={false} />
+  </I18nProvider>);
+  await tick();
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([`${API}/standings`]);
+});
+
+it('updates standings while leaders are in flight and preserves a board whose payload is missing', async () => {
+  const scorer: StatLeader = { rank: 1, athleteId: null, teamId: null, player: 'Existing scorer', teamAbbr: 'A',
+    teamName: 'Austin FC', teamCrestUrl: null, value: 2, matches: 1 };
+  let finish!: (response: ReturnType<typeof json>) => void;
+  const nextTeam = team('c', 'New team');
+  fetcher.mockImplementation((url: string) => url.endsWith('/standings')
+    ? Promise.resolve(json([{ ...groups[0], standings: [row(nextTeam)] }]))
+    : new Promise(resolve => { finish = resolve; }));
+  render(<I18nProvider locale="en">
+    <StandingsLive initialGroups={groups} initialScorers={[scorer]} initialAssists={[]} apiBase={API} hasScores={false} />
+  </I18nProvider>);
+  await tick();
+  expect(screen.getByText('New team')).toBeTruthy();
+  await act(async () => { finish(json({ assists: [{ ...scorer, player: 'New assister' }] })); });
+  expect(screen.getByText('Existing scorer')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /assists/i }));
+  expect(screen.getByText('New assister')).toBeTruthy();
+  expect(vi.mocked(trackFeedFailure).mock.calls).toEqual([['top-scorers', undefined]]);
+});
 
 it('serves every table from one shared load and requests no summary before a click', async () => {
   mount();

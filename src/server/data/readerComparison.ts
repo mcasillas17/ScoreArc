@@ -2,6 +2,7 @@ import { correlationFields, healthContext, healthMetadata, withHealthContext, ty
 import type { CompetitionSeason } from './competitions';
 import type { DataStore } from './store';
 import type { SourceContext } from './sourceSelection';
+import { espnIndexSources } from './playerIndexCache';
 import { compareSemantic, NORMALIZATION_VERSION, type Difference } from './evaluation/normalize';
 import { EspnEditionError } from './providers/espn-edition';
 import { abortable } from './scoreboardWindow';
@@ -40,8 +41,8 @@ export function bindDataReads(read: Read, news: DataStore['getNews']): DataStore
     getLeaders: rc => read('getLeaders', rc, [], s => s.getLeaders(rc)),
     getNews: news,
     getTeam: (rc, id) => read('getTeam', rc, [id], s => s.getTeam(rc, id)),
-    getSquad: (rc, id) => read('getSquad', rc, [id], s => s.getSquad(rc, id)),
-    getPlayer: (rc, id, rosterTeamId) => read('getPlayer', rc, [id, rosterTeamId], s => s.getPlayer(rc, id, rosterTeamId)),
+    getSquad: (rc, id, freshness) => read('getSquad', rc, [id, freshness], s => s.getSquad(rc, id, freshness)),
+    getPlayer: (rc, id, rosterTeamId, signal) => read('getPlayer', rc, [id, rosterTeamId], s => s.getPlayer(rc, id, rosterTeamId, signal), signal),
   };
 }
 
@@ -122,6 +123,7 @@ async function runComparison<T>(options: ComparisonOptions, cohort: Cohort, call
   try {
     if (cohort === 'control') {
       const source = bindDataReads((endpoint, rc, _args, load) => controlRead(options, endpoint, rc, load), comparisonNews(options));
+      if (espnIndexSources.has(options.espn)) espnIndexSources.add(source);
       const pending = callback(source);
       const result = await (caller ? abortable(pending, caller) : pending);
       served = 'espn';
