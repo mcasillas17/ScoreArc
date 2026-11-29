@@ -39,7 +39,7 @@ describe('competition season root', () => {
       const rc = registry.resolveSeason('liga-mx', '2026-apertura')!;
       vi.spyOn(registry, 'resolveSeason').mockReturnValue({ ...rc, season: { ...rc.season, publication: 'archive' } });
     }
-    vi.spyOn(dataStore, 'getMatches').mockResolvedValue([]);
+    vi.spyOn(dataStore, 'getFixtures').mockResolvedValue([]);
     vi.spyOn(dataStore, 'getUpcoming').mockResolvedValue([]);
     vi.spyOn(dataStore, 'getBracket').mockResolvedValue(projectLiguilla([
       {
@@ -66,7 +66,7 @@ describe('competition season root', () => {
 
   // Standings down => the honest empty state, never a fabricated bracket.
   it('shows the unavailable state when the projection cannot build', async () => {
-    vi.spyOn(dataStore, 'getMatches').mockResolvedValue([]);
+    vi.spyOn(dataStore, 'getFixtures').mockResolvedValue([]);
     vi.spyOn(dataStore, 'getUpcoming').mockResolvedValue([]);
     vi.spyOn(dataStore, 'getBracket').mockRejectedValue(new Error('502'));
     const node = await Workspace({ params: { locale: 'es', comp: 'liga-mx', season: '2026-apertura' } });
@@ -76,18 +76,18 @@ describe('competition season root', () => {
   });
 
   it('redirects before fetching anything', async () => {
-    const getMatches = vi.spyOn(dataStore, 'getMatches');
+    const getFixtures = vi.spyOn(dataStore, 'getFixtures');
     const getStandings = vi.spyOn(dataStore, 'getStandings');
     await expect(
       Workspace({ params: { locale: 'en', comp: 'premier-league', season: '2026-27' } }),
     ).rejects.toThrow('NEXT_REDIRECT');
-    expect(getMatches).not.toHaveBeenCalled();
+    expect(getFixtures).not.toHaveBeenCalled();
     expect(getStandings).not.toHaveBeenCalled();
   });
 
   // A cup's root is its bracket, so it must not redirect.
   it('leaves a knockout competition on its bracket', async () => {
-    vi.spyOn(dataStore, 'getMatches').mockResolvedValue([]);
+    vi.spyOn(dataStore, 'getFixtures').mockResolvedValue([]);
     vi.spyOn(dataStore, 'getUpcoming').mockResolvedValue([]);
     vi.spyOn(dataStore, 'getBracket').mockResolvedValue([]);
     await Workspace({ params: { locale: 'en', comp: 'world-cup', season: '2026' } });
@@ -95,7 +95,7 @@ describe('competition season root', () => {
   });
 
   it('renders the Spanish bracket heading and unavailable state without English fallback', async () => {
-    vi.spyOn(dataStore, 'getMatches').mockResolvedValue([]);
+    vi.spyOn(dataStore, 'getFixtures').mockResolvedValue([]);
     vi.spyOn(dataStore, 'getUpcoming').mockResolvedValue([]);
     vi.spyOn(dataStore, 'getBracket').mockResolvedValue([]);
     const node = await Workspace({ params: { locale: 'es', comp: 'world-cup', season: '2026' } });
@@ -110,7 +110,7 @@ describe('competition season root', () => {
   it('points to the UEFA groups while the knockout stage is still ahead', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 10, 15));
     try {
-      vi.spyOn(dataStore, 'getMatches').mockResolvedValue([]);
+      vi.spyOn(dataStore, 'getFixtures').mockResolvedValue([]);
       vi.spyOn(dataStore, 'getUpcoming').mockResolvedValue([]);
       vi.spyOn(dataStore, 'getBracket').mockResolvedValue([]);
       const node = await Workspace({ params: { locale: 'es', comp: 'uefa-nations-league', season: '2026-27' } });
@@ -130,7 +130,7 @@ describe('competition season root', () => {
     { winnerId: '1', open: false },
   ])('offers bracket predictions only while the final is undecided (winner: $winnerId)', async ({ winnerId, open }) => {
     const side = (id: string) => ({ id, name: `Team ${id}`, abbr: `T${id}`, placeholder: false });
-    vi.spyOn(dataStore, 'getMatches').mockResolvedValue([]);
+    vi.spyOn(dataStore, 'getFixtures').mockResolvedValue([]);
     vi.spyOn(dataStore, 'getUpcoming').mockResolvedValue([]);
     vi.spyOn(dataStore, 'getBracket').mockResolvedValue([
       { slug: 'final', matches: [{ id: 'f', home: side('1'), away: side('2'), state: winnerId ? 'finished' : 'scheduled', winnerId }] },

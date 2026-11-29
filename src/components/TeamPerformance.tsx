@@ -76,7 +76,7 @@ export default function TeamPerformance({ matches, teamId, scope, next, teamStyl
       <span>{next.home.abbr} {t('match.versusShort')} {next.away.abbr}</span>
       <span className="tp-next-when"><LocalTime iso={next.kickoff} mode="dayTime" /></span>
     </button>}
-    {available && recent.sample > 0 && <details className="tp-compare"><summary>{t('performance.compare')}</summary>
+    {available && recent.sample > 0 && <details className="tp-compare"><summary data-ux-action="team-compare">{t('performance.compare')}</summary>
       {previous && change ? <>
         <p className="tp-period-caption">{t('performance.previous')}: {periodLabel(previous)}</p>
         <div className="tp-comparison">

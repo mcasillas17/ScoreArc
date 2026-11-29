@@ -13,6 +13,7 @@ import {
   type RingNode, type JourneyStop, type BracketMode,
 } from './radialBracketModel';
 import { DEFAULT_SHAPE, roundLabelKey, type BracketShape, type RingGeom } from './bracketShape';
+import { pollWhileVisible } from '@/lib/pollWhileVisible';
 import { trackFeedFailure, trackFeedRecovery } from '@/lib/telemetry/client';
 import { useTranslations } from '@/i18n/I18nProvider';
 
@@ -222,8 +223,6 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
       }
     }, 2000); // 2s between ring jumps — a calmer level-by-level play-through
     return () => clearInterval(id);
-    // mount only
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // After the intro, keep up with newly-decided rounds (advance, don't replay).
   useEffect(() => {
@@ -260,17 +259,18 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
   // While the popup is open on a LIVE match, quietly refresh its summary every
   // 15s so the score / stats / scorers stay current without blanking the card.
   useEffect(() => {
-    if (!hasSummary || !detail || detail.state !== 'live') return;
+    if (!hasSummary || loadingDetail || !detail || detail.state !== 'live') return;
     summaryFeedFailedFor.current = null;
     let active = true;
-    const id = setInterval(async () => {
+    const stop = pollWhileVisible(async (signal) => {
       try {
         const res = await fetch(
           `${apiBase}/match/${detail.id}?home=${detail.home.id}&away=${detail.away.id}`,
-          { cache: 'no-store' },
+          { cache: 'no-store', signal },
         );
         if (res.ok) {
-          if (active) setSummary((await res.json()) as MatchSummary);
+          const data = await res.json() as MatchSummary;
+          if (active) setSummary(data);
           if (active && summaryFeedFailedFor.current === detail.id) {
             trackFeedRecovery('match-summary');
             summaryFeedFailedFor.current = null;
@@ -288,10 +288,10 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
     }, 15_000);
     return () => {
       active = false;
-      clearInterval(id);
+      stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detail?.id, detail?.state, hasSummary]);
+  }, [apiBase, detail?.id, detail?.state, hasSummary, loadingDetail]);
 
   const handleDiscClick = (node: RingNode) => {
     if (tieControls && node.match) {

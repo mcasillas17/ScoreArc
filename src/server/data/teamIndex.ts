@@ -1,5 +1,6 @@
 import { inView, supportsResource, listCompetitions, type View, type CompetitionSeason } from './competitions';
 import { dataStore, type DataStore } from './store';
+import { mapConcurrent } from './mapConcurrent';
 import { canonicalTeamId } from './teamIdentity';
 import { isSelectedDataStore, runDataOperation } from './sourceSelection';
 
@@ -73,15 +74,11 @@ export async function allTeams(view: View = 'all'): Promise<IndexedTeam[]> {
     .filter(rc => supportsResource(rc.season, 'teams'));
 
   const lists = await runDataOperation(dataStore, async source => {
-    const results: IndexedTeam[][] = [];
     const read = (rc: CompetitionSeason) => competitionTeams(rc, source).catch(error => {
       if (isSelectedDataStore(source)) throw error;
       return [];
     });
-    for (let i = 0; i < seasons.length; i += 4) {
-      results.push(...await Promise.all(seasons.slice(i, i + 4).map(read)));
-    }
-    return results;
+    return mapConcurrent(seasons, 4, read);
   });
 
   const merged = new Map<string, IndexedTeam>();

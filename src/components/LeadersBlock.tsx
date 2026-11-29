@@ -37,6 +37,7 @@ export default function LeadersBlock({
         <div className="ldb-switch" role="group" aria-label={t('standings.leaders')}>
           {options.map((o) => (
             <button
+              data-ux-action={`leaders-${o.metric}`}
               key={o.metric}
               type="button"
               className="ldb-opt"

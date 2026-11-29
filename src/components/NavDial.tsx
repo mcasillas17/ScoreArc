@@ -1,5 +1,7 @@
 'use client';
 
+import { trackEvent } from '@/lib/telemetry/client';
+
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -129,8 +131,13 @@ export default function NavDial({
     );
   };
   // The reader has turned the dial: it need not show them again.
+  const turned = useRef(false);
   const learned = () => {
-    ref.current?.removeAttribute('data-nudge');
+    if (turned.current) return;
+    turned.current = true;
+    trackEvent('Feature used', { action: 'nav-dial-turn' });
+    if (!ref.current?.hasAttribute('data-nudge')) return;
+    ref.current.removeAttribute('data-nudge');
     try {
       localStorage.setItem(TURNED_KEY, '1');
     } catch {
@@ -321,6 +328,7 @@ export default function NavDial({
         const at = links.indexOf(document.activeElement as HTMLAnchorElement);
         if (at < 0) return;
         e.preventDefault();
+        learned();
         // Round the ring, like the dial itself.
         links[(at + dir + links.length) % links.length].focus();
       }}

@@ -3,11 +3,13 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import PlayerSearch from './PlayerSearch';
+import { track } from '@vercel/analytics';
+vi.mock('@vercel/analytics', () => ({ track: vi.fn() }));
 vi.mock('next/navigation', () => ({ usePathname: () => '/en/c/liga-mx/2026-apertura/players', useRouter: () => ({ push: vi.fn() }) }));
 // Observe Next's prefetch prop; browser validation checks the actual network.
 vi.mock('next/link', () => ({ default: ({ prefetch, children, ...props }: React.ComponentProps<'a'> & { prefetch?: boolean }) =>
   <a {...props} data-prefetch={String(prefetch)}>{children}</a> }));
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
 const players = [
   { name: 'Alí Ávila', slug: 'ali-avila', teamName: 'Querétaro', teamAbbr: 'QRO', teamId: 'qro', crestUrl: null },
   { name: 'Martin Ødegaard', slug: 'martin-odegaard', teamName: 'Arsenal', teamAbbr: 'ARS', teamId: 'ars', crestUrl: null },
@@ -33,5 +35,6 @@ it.each(['en', 'es'] as const)('searches accents and teams locally with singular
   expect(screen.queryByRole('link', { name: 'Same Name' })).toBeNull();
   expect(screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent?.replace(/^[A-Z]{3}/, ''))).toEqual(['América', 'Arsenal', 'Querétaro']);
   expect(fetcher).not.toHaveBeenCalled();
+  expect(vi.mocked(track).mock.calls).toEqual([['Feature used', { action: 'player-search' }]]);
   fetcher.mockRestore();
 });

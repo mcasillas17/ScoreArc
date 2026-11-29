@@ -1,5 +1,6 @@
 'use client';
 
+import { espnThumbnail } from '@/lib/espnThumbnail';
 import { useState } from 'react';
 
 /**
@@ -47,7 +48,7 @@ export default function CompetitionMark({
     // eslint-disable-next-line @next/next/no-img-element
     <img
       className="cm-mark"
-      src={logo}
+      src={size <= 32 ? espnThumbnail(logo, 96) : logo}
       alt={name}
       style={{ height: size, maxWidth: size * 2.8, filter: logoInvert ? 'invert(1)' : undefined }}
       loading="lazy"

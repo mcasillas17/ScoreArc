@@ -23,12 +23,11 @@ afterEach(() => {
 });
 
 vi.mock('next/og', () => ({
-  ImageResponse: class ImageResponse {
-    status = 200;
+  ImageResponse: class ImageResponse extends Response {
     constructor(
       public element: React.ReactElement,
       public options: { width: number; height: number },
-    ) {}
+    ) { super(); }
   },
 }));
 
@@ -370,8 +369,10 @@ describe('match summary route — player slug enrichment', () => {
     vi.useFakeTimers();
     try {
       vi.spyOn(dataStore, 'getMatchSummary').mockResolvedValueOnce(summaryFixture as never);
-      // Never resolves or rejects -- simulates a hung upstream roster fetch.
-      vi.spyOn(dataStore, 'getEditionTeams').mockReturnValueOnce(new Promise(() => {}) as never);
+      // Membership finishes after the popup's deadline. Do not then launch rosters.
+      let finish!: (teams: Awaited<ReturnType<typeof dataStore.getEditionTeams>>) => void;
+      vi.spyOn(dataStore, 'getEditionTeams').mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+      const squad = vi.spyOn(dataStore, 'getSquad').mockResolvedValue([]);
 
       const responsePromise = (await import('./[comp]/[season]/match/[id]/route')).GET(
         new Request('http://x/api/liga-mx/2026-apertura/match/401?home=222&away=227'),
@@ -379,6 +380,9 @@ describe('match summary route — player slug enrichment', () => {
       );
       await vi.advanceTimersByTimeAsync(800);
       const response = await responsePromise;
+      finish([{ id: '222', name: 'QRO', abbr: 'QRO', crestUrl: null }]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(squad).not.toHaveBeenCalled();
 
       expect(response.status).toBe(200);
       const body = await response.json();
@@ -605,6 +609,14 @@ const ogMarkup = async (
 
 describe('GET /api/og — card variants', () => {
   const CREST = 'https://a.espncdn.com/i/teamlogos/soccer/500/227.png';
+
+  it('probes only assets drawn on a player share card', async () => {
+    const imageFetch = vi.fn(async (_url: string) => ({ ok: true }));
+    await ogMarkup(`?compId=liga-mx&subject=Player&crest=${encodeURIComponent(CREST)}`, imageFetch);
+    expect(imageFetch.mock.calls.map(([url]) => url).sort()).toEqual(
+      [CREST, 'http://x/brand/scorearc-mark-512.png'].sort(),
+    );
+  });
 
   it('embeds the brand asset without handing the renderer a local network URL', async () => {
     const result = await ogMarkup('?compId=liga-mx');

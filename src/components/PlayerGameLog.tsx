@@ -110,7 +110,7 @@ export default function PlayerGameLog({
     <div>
       {hasMore && (
         <button type="button" className="pl-log-toggle" aria-expanded={expanded} aria-controls="pl-log-table"
-          onClick={() => setExpanded((v) => !v)}>
+          data-ux-action="game-log-toggle" onClick={() => setExpanded((v) => !v)}>
           {expanded ? t('player.fewerStats') : t('player.moreStats')}
         </button>
       )}

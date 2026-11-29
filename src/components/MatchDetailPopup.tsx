@@ -1,5 +1,7 @@
 'use client';
 
+import { trackEvent } from '@/lib/telemetry/client';
+
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { Match, MatchSummaryData } from '@/server/data/types';
@@ -180,13 +182,17 @@ export default function MatchDetailPopup({ match, summary, loading, onClose, tea
   // The choice falls back to the first panel that has content: the summary
   // arrives after the dialog opens, so the chosen tab may not exist yet.
   const activeTab = tabs.find((tab) => tab.key === chosenTab)?.key ?? tabs[0]?.key ?? 'summary';
+  function chooseTab(key: TabKey) {
+    trackEvent('Feature used', { action: `match-tab-${key}` });
+    setChosenTab(key);
+  }
   const onTabKey = (e: ReactKeyboardEvent<HTMLButtonElement>, key: TabKey) => {
     const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
     if (!step && e.key !== 'Home' && e.key !== 'End') return;
     e.preventDefault();
     const at = tabs.findIndex((tab) => tab.key === key);
     const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (at + step + tabs.length) % tabs.length;
-    setChosenTab(tabs[next].key);
+    chooseTab(tabs[next].key);
     document.getElementById(`${tabsId}-tab-${tabs[next].key}`)?.focus();
   };
 
@@ -315,7 +321,7 @@ export default function MatchDetailPopup({ match, summary, loading, onClose, tea
                       aria-controls={`${tabsId}-panel-${tab.key}`}
                       tabIndex={tab.key === activeTab ? 0 : -1}
                       className="md-tab"
-                      onClick={() => setChosenTab(tab.key)}
+                      onClick={() => chooseTab(tab.key)}
                       onKeyDown={(e) => onTabKey(e, tab.key)}
                     >
                       {tab.label}

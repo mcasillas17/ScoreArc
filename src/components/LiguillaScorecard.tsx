@@ -1,4 +1,5 @@
-import { useId } from 'react';
+import { trackEvent } from '@/lib/telemetry/client';
+import { useId, useRef } from 'react';
 import { useTranslations } from '@/i18n/I18nProvider';
 import type { Translator } from '@/i18n/translate';
 import { MAX_LIGUILLA_SCORE, type LiguillaLeg, type LiguillaTie, type ScoreField } from '@/lib/liguilla';
@@ -32,6 +33,7 @@ function GoalsInput({ value, label, onChange }: {
   label: string;
   onChange: (score: number | null) => void;
 }) {
+  const edited = useRef(false);
   return (
     <input
       type="text"
@@ -41,10 +43,15 @@ function GoalsInput({ value, label, onChange }: {
       placeholder="–"
       aria-label={label}
       value={value ?? ''}
+      onBlur={() => {
+        if (edited.current) trackEvent('Feature used', { action: 'bracket-score-entry' });
+        edited.current = false;
+      }}
       onChange={event => {
         const text = event.target.value;
-        if (text === '') onChange(null);
-        else if (/^\d+$/.test(text) && Number(text) <= MAX_LIGUILLA_SCORE) onChange(Number(text));
+        if (text !== '' && (!/^\d+$/.test(text) || Number(text) > MAX_LIGUILLA_SCORE)) return;
+        edited.current = true;
+        onChange(text === '' ? null : Number(text));
       }}
     />
   );

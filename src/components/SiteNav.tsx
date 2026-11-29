@@ -411,6 +411,7 @@ export default function SiteNav() {
     readLetters();
     setPicked(null);
     setOpen(true);
+    trackEvent('Feature used', { action: 'nav-wheel-open' });
   };
   // Focus goes back to the centre button in the effect below, which hears
   // every way the wheel closes.
@@ -556,6 +557,7 @@ export default function SiteNav() {
     key: letter,
     href: `#${teamLetterId(letter)}`,
     onOpen: () => {
+      trackEvent('Feature used', { action: 'directory-letter' });
       const target = document.getElementById(teamLetterId(letter));
       if (open) letterTarget.current = target;
       else target?.focus({ preventScroll: true });

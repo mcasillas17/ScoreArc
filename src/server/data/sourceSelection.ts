@@ -17,6 +17,12 @@ export const isReaderOperationStore = (store: object): boolean => readerOperatio
 /** Required collections must preserve failures in both controlled attempts. */
 export const isSelectedDataStore = (store: object): boolean => operations.has(store) || selectedAttempts.has(store);
 
+// ESPN-only pages can render individual empty sections. A selected source
+// failure must reach the operation immediately so its siblings can be aborted.
+export function pageSection<T>(source: DataStore, read: Promise<T>, empty: T): Promise<T> {
+  return isSelectedDataStore(source) ? read : read.catch(() => empty);
+}
+
 /** A bound store keeps nested helpers in the same attempt and fallback budget. */
 export async function runDataOperation<S extends object, T>(store: S, callback: (source: S) => Promise<T>, signal?: AbortSignal, maxConcurrent?: number): Promise<T> {
   signal?.throwIfAborted();

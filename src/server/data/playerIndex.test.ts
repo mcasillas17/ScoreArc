@@ -34,6 +34,29 @@ const groups: Group[] = [
 ];
 
 describe('competitionPlayerIndex', () => {
+  it('keeps four slots busy without making later rosters wait for a slow teammate', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = fakeStore([], {});
+      store.getEditionTeams = async () => Array.from({ length: 8 }, (_, i) => team(String(i), String(i)));
+      let active = 0, peak = 0;
+      store.getSquad = vi.fn(async (_rc, id) => {
+        peak = Math.max(peak, ++active);
+        await new Promise(resolve => setTimeout(resolve, id === '0' || id === '7' ? 100 : 1));
+        active--;
+        return [player(id, 'Player ' + id)];
+      });
+      const index = competitionPlayerIndex(rc, store);
+      await vi.advanceTimersByTimeAsync(4);
+      expect(store.getSquad).toHaveBeenCalledTimes(8);
+      expect(peak).toBe(4);
+      await vi.runAllTimersAsync();
+      expect((await index).directory.players.map(p => p.teamId)).toEqual(['0','1','2','3','4','5','6','7']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('links the one verified squad among three knockout entrants without a table', async () => {
     const edition = resolveSeason('nwsl', '2026')!;
     const entrants = [team('15364', 'GFC'), team('15365', 'WAS'), team('20907', 'KC')];
@@ -120,6 +143,13 @@ describe('withPlayerSlugs', () => {
     expect(out[2].playerSlug).toBeNull();
   });
 
+  it('returns explicit null links without reading rosters when the whole board lacks athlete IDs', async () => {
+    const source = fakeStore(groups, {});
+    const membership = vi.spyOn(source, 'getEditionTeams');
+    expect(await withPlayerSlugs(rc, [{ athleteId: null }], source)).toEqual([{ athleteId: null, playerSlug: null }]);
+    expect(membership).not.toHaveBeenCalled();
+  });
+
   it('returns the input unchanged when the index cannot build', async () => {
     const broken = { getEditionTeams: async () => { throw new Error('502'); } } as unknown as DataStore;
     const leaders: { athleteId: string | null; playerSlug?: string | null }[] = [{ athleteId: '297287' }];
@@ -177,6 +207,17 @@ describe('withSummaryPlayerSlugs', () => {
     expect(out.scorers[1].playerSlug).toBeNull();
     expect(out.lineups!.home.players[0].playerSlug).toBe('ali-avila');
     expect(out.lineups!.away.players[0].playerSlug).toBeNull();
+  });
+
+  it('avoids the edition roster fan-out for empty summaries and unidentified scorers', async () => {
+    const source = fakeStore(groups, {});
+    const membership = vi.spyOn(source, 'getEditionTeams');
+    const summary = emptySummary();
+    await withSummaryPlayerSlugs(rc, summary, source);
+    summary.scorers = [{ athleteId: null, teamId: '222', player: 'Unknown', minute: "10'", penalty: false, shootout: false, ownGoal: false }];
+    const linked = await withSummaryPlayerSlugs(rc, summary, source);
+    expect(linked.scorers[0].playerSlug).toBeNull();
+    expect(membership).not.toHaveBeenCalled();
   });
 
   it('passes null lineups through unchanged', async () => {

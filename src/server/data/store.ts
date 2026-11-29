@@ -50,6 +50,7 @@ import {
   mapSummaryScorers, mapSummaryCards, mapSummaryStats, mapWinProbability, mapSummaryLineups,
   mapSummaryVideos, mapSummaryShootout, mapSummaryShootoutTotals, summaryHeaderFinal, mapSummaryInfo, mapSummaryForm, mapSummaryCommentary, mapSummaryH2H,
 } from './providers/espn-summary';
+import { mapConcurrent } from './mapConcurrent';
 import { TtlCache } from './cache';
 import { matchDerivedMembership, MAX_EDITION_TEAMS, MAX_SQUAD_PLAYERS, withEditionResources } from './editionResources';
 import { currentWeekRange, editionBounds, forwardRange, nowWindowRange } from './dateRange';
@@ -196,6 +197,12 @@ export function createDataStore(deps: DataDeps): DataStore {
     return matches;
   }
 
+  function getFixtures(rc: CompetitionSeason, range: string, signal?: AbortSignal): Promise<Match[]> {
+    // The weekly match wheel displays live scores; calendar windows can be held longer.
+    const weekly = range === currentWeekRange(new Date(now()));
+    return loadWindow(rc, range, `${weekly ? 'week' : 'fixtures'}:${range}`, weekly ? 10_000 : 120_000, signal);
+  }
+
   async function computeTables(
     rc: CompetitionSeason,
     config: NonNullable<CompetitionSeason['season']['computedTables']>, signal?: AbortSignal,
@@ -302,14 +309,27 @@ export function createDataStore(deps: DataDeps): DataStore {
 
   // Current roster ages roll over together at midnight UTC, including cached pages.
   const rosterDate = (rc: CompetitionSeason) => rc.season.publication === 'archive' ? undefined : new Date(now()).toISOString().slice(0, 10);
+  const pendingSquads = new Map<string, Promise<SquadPlayer[]>>();
   async function loadSquad(rc: CompetitionSeason, teamId: string, asOfDate = rosterDate(rc), signal?: AbortSignal): Promise<SquadPlayer[]> {
     const k = key(rc, `squad:${teamId}:${asOfDate ?? 'archive'}`);
     const cached = deps.cache.get(k) as SquadPlayer[] | undefined;
     if (cached) return cached;
-    const pending = deps.loadSquad ? deps.loadSquad(rc, teamId, asOfDate) : fetchSquad(rc, teamId, deps.fetchJson, asOfDate, signal);
-    const squad = await (signal ? abortable(pending, signal) : pending);
-    deps.cache.set(k, squad, 300_000);
-    return squad;
+    signal?.throwIfAborted();
+    const save = (squad: SquadPlayer[]) => {
+      deps.cache.set(k, squad, 300_000);
+      return squad;
+    };
+    // Budgeted fallback reads belong to a single caller's signal and wire budget.
+    if (!deps.loadSquad) {
+      const read = fetchSquad(rc, teamId, deps.fetchJson, asOfDate, signal);
+      return save(await (signal ? abortable(read, signal) : read));
+    }
+    let pending = pendingSquads.get(k);
+    if (!pending) {
+      pending = deps.loadSquad(rc, teamId, asOfDate).then(save).finally(() => pendingSquads.delete(k));
+      pendingSquads.set(k, pending);
+    }
+    return signal ? abortable(pending, signal) : pending;
   }
 
   async function getEditionTeams(rc: CompetitionSeason, signal?: AbortSignal): Promise<Team[]> {
@@ -353,7 +373,7 @@ export function createDataStore(deps: DataDeps): DataStore {
       // The range is part of the identity of this result. Without it in the
       // key, the first window fetched is served for every later one.
       if (!supportsResource(rc.season, 'summary')) {
-        return loadWindow(rc, window, `fixtures:${window}`, 120_000, signal);
+        return getFixtures(rc, window, signal);
       }
       const k = key(rc, `matches:${window}`);
       const cached = cachedEspnValue<Match[]>(deps.cache, k);
@@ -364,19 +384,17 @@ export function createDataStore(deps: DataDeps): DataStore {
       const raw = await fetchScoreboardWindow(rc, window, deps.fetchJson, readSignal);
       const matches = scopedScoreboard(rc, raw);
       const shootoutEligible = scoreboardWinnerFlags(raw, rc.season.playoffFormat);
-      const summaries: LoadedSummary[] = [];
-      // Only retained matches are enriched, four at a time under the same
-      // read deadline. Individual provider summary failures remain best effort.
-      for (let i = 0; i < matches.length; i += 4) {
+      // Keep four slots available throughout the read, under one deadline.
+      const summaries = await mapConcurrent(matches, 4, async m => {
         readSignal.throwIfAborted();
-        summaries.push(...await Promise.all(matches.slice(i, i + 4).map(m =>
-          loadSummary(rc, m.id, m.home.id, m.away.id, readSignal)
-            .catch((error): LoadedSummary => {
-              optional.unavailable(error);
-              return { data: emptySummary(), shootout: null, final: false, editionVerified: false };
-            }),
-        )));
-      }
+        try {
+          return await loadSummary(rc, m.id, m.home.id, m.away.id, readSignal);
+        } catch (error) {
+          readSignal.throwIfAborted();
+          optional.unavailable(error);
+          return { data: emptySummary(), shootout: null, final: false, editionVerified: false };
+        }
+      });
       readSignal.throwIfAborted();
       matches.forEach((m, i) => {
         const { data, shootout, final } = summaries[i];
@@ -399,19 +417,8 @@ export function createDataStore(deps: DataDeps): DataStore {
       return matches;
     },
 
-    // A calendar month of results, with NO summary enrichment.
-    //
-    // getMatches fetches one summary per match, which is right for a live
-    // matchday of ten fixtures and ruinous for a month of forty -- the same
-    // trap getUpcoming avoids. A calendar row needs kickoff, teams, state and
-    // score; the match popup fetches the summary when a match is actually
-    // clicked.
-    //
-    // Longer TTL than getMatches for the same reason: a finished month does
-    // not change.
-    async getFixtures(rc, range: string, signal?: AbortSignal): Promise<Match[]> {
-      return loadWindow(rc, range, `fixtures:${range}`, 120_000, signal);
-    },
+    // Scoreboard rows only; the popup requests details on demand.
+    getFixtures,
 
     // The window the live band and the "Now" view read. Same unenriched
     // scoreboard as getFixtures, on its own cache key and a far shorter TTL:

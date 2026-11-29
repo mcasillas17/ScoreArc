@@ -5,6 +5,8 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { listCompetitions } from '@/server/data/competitions';
 import SiteNav from './SiteNav';
+import AppShell from './AppShell';
+import { track } from '@vercel/analytics';
 import SiteFooter from './SiteFooter';
 
 const path = vi.hoisted(() => ({ current: '/es', search: '' }));
@@ -15,7 +17,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 
-vi.mock('@/lib/telemetry/client', () => ({ trackEvent: vi.fn() }));
+vi.mock('@vercel/analytics', () => ({ track: vi.fn() }));
 
 function renderNav(pathname: string, search = '') {
   path.search = search;
@@ -28,7 +30,15 @@ function renderNav(pathname: string, search = '') {
 }
 
 describe('SiteNav interaction', () => {
-  afterEach(cleanup);
+  afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+  it('records an annotated locale button once through the page shell', () => {
+    path.current = '/es/teams';
+    path.search = '?q=sensitive';
+    render(<I18nProvider locale="es"><AppShell><SiteFooter /></AppShell></I18nProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'EN' }));
+    expect(vi.mocked(track).mock.calls).toEqual([['Feature used', { action: 'locale-en' }]]);
+  });
 
   // WCAG 2.5.3: a voice user says the word on the button, so the accessible
   // name has to contain it.

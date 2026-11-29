@@ -7,7 +7,7 @@ import type { StandingsForm } from '@/server/data/standingsForm';
 import { trackFeedFailure, trackFeedRecovery } from '@/lib/telemetry/client';
 import StandingsLive from './StandingsLive';
 
-vi.mock('@/lib/telemetry/client', () => ({ trackEvent: vi.fn(), trackFeedFailure: vi.fn(), trackFeedRecovery: vi.fn() }));
+vi.mock('@/lib/telemetry/client', () => ({ timeInteraction: () => vi.fn(), trackEvent: vi.fn(), trackFeedFailure: vi.fn(), trackFeedRecovery: vi.fn() }));
 vi.mock('next/navigation', () => ({ usePathname: () => '/en/c/mls/2026/standings', useRouter: () => ({ push: vi.fn() }) }));
 
 const API = '/api/mls/2026';

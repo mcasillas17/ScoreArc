@@ -98,7 +98,7 @@ export default function SeasonSwitcher({
           const isActive = e.id === activeSeasonId;
           return (
             <Link
-              key={e.id}
+              data-ux-action="season-select" key={e.id}
               href={`/${locale}/c/${competition.id}/${e.id}`}
               className={`wc-tl-node${isActive ? ' wc-tl-node--active' : ''}`}
               style={{ left: `${pos(e.point)}%` }}

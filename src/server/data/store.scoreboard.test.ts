@@ -68,6 +68,22 @@ describe('shared scoreboard windows', () => {
     expect(p.urls.filter(u => u.includes('/summary'))).toHaveLength(1);
   });
 
+  it('refreshes the plain current-week feed after ten seconds and never fetches summaries', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-15T12:00Z'));
+    const p = provider([event('live', '2026-09-15T03:00Z')]);
+    const store = createDataStore({ ...p, cache: new TtlCache() });
+    const week = '20260914-20260920';
+    await store.getFixtures(mx, week);
+    await vi.advanceTimersByTimeAsync(9_000);
+    await store.getFixtures(mx, week);
+    expect(p.urls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_001);
+    await store.getFixtures(mx, week);
+    expect(p.urls).toHaveLength(2);
+    expect(p.urls.every(url => url.includes('/scoreboard'))).toBe(true);
+  });
+
   it('retains separate live/calendar TTLs and does not cache a failed partition', async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date('2026-09-15T12:00Z'));
     const p = provider([event('live', '2026-09-15T03:00Z')]);

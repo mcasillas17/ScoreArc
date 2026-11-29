@@ -41,6 +41,7 @@ export default function ViewLinks({
     <nav className="vw" aria-label={t(matchday ? 'home.digest.matchday' : 'view.label')}>
       {VIEWS.map(([target, label]) => (
         <Link
+          data-ux-action={`view-${target}`}
           key={target}
           prefetch={false}
           className="vw-link"

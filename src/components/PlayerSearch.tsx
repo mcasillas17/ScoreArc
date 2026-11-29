@@ -1,5 +1,7 @@
 'use client';
 
+import { trackEvent } from '@/lib/telemetry/client';
+
 import { useMemo, useState } from 'react';
 import { useLocale, useTranslations } from '@/i18n/I18nProvider';
 import { playerSlug } from '@/server/data/playerIdentity';
@@ -36,7 +38,11 @@ export default function PlayerSearch({ players, playerBase, teamStyle = 'crest' 
     <div className="ps">
       <label className="ts-field">
         <span className="sr-only">{t('players.search')}</span>
-        <input type="search" className="ts-input" value={query} onChange={event => setQuery(event.target.value)}
+        <input type="search" className="ts-input" value={query} onChange={event => {
+          const value = event.target.value;
+          if (!query.trim() && value.trim()) trackEvent('Feature used', { action: 'player-search' });
+          setQuery(value);
+        }}
           autoComplete="off" placeholder={t('players.search')} aria-describedby="ps-count" />
       </label>
       {/* Always announced, only shown while a search is narrowing the list. */}
@@ -46,7 +52,7 @@ export default function PlayerSearch({ players, playerBase, teamStyle = 'crest' 
         // is a scroll. A search opens whatever it matched (the key remounts
         // the element so the new default applies).
         <details className="ps-group" key={`${team.teamName}:${needle ? 'q' : ''}`} open={needle !== '' || groups.length === 1}>
-          <summary className="ps-team">
+          <summary data-ux-action="player-group" className="ps-team">
             <span aria-hidden="true"><TeamBadge team={{ id: team.teamId, name: team.teamName, abbr: team.teamAbbr, crestUrl: team.crestUrl }}
               size={22} style={teamStyle} /></span>
             <h2 className="ps-team-name">{team.teamName}</h2>

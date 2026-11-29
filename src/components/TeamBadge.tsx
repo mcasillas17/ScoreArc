@@ -1,3 +1,4 @@
+import { espnThumbnail } from '@/lib/espnThumbnail';
 import type { Team } from "@/server/data/types";
 import type { TeamStyle } from "@/server/data/competitions";
 import Link from "next/link";
@@ -70,7 +71,7 @@ export default function TeamBadge({
         {imgSrc ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={imgSrc}
+            src={size <= 48 ? espnThumbnail(imgSrc, 96) : imgSrc}
             alt={team.name}
             width={size}
             height={size}

@@ -121,7 +121,7 @@ export function CommentaryFeed({ items }: { items: CommentaryItem[] }) {
   // Latest first — most useful during a live match.
   const feed = [...items].reverse();
   return (
-    <CollapsibleSection title={t('matchDetails.commentary', items.length)}>
+    <CollapsibleSection action="match-commentary" title={t('matchDetails.commentary', items.length)}>
       <ul className="cm-list">
         {feed.map((c, i) => (
           <li key={i} className="cm-item">

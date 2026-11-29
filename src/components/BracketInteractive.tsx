@@ -8,7 +8,7 @@ import { flagUrl } from '@/lib/flags';
 import RadialBracket, { type BracketMode } from './RadialBracket';
 import ChampionCelebration from './ChampionCelebration';
 import type { BracketShape } from './bracketShape';
-import { trackFeedFailure, trackFeedRecovery } from '@/lib/telemetry/client';
+import { trackEvent, trackFeedFailure, trackFeedRecovery } from '@/lib/telemetry/client';
 import { pollWhileVisible } from '@/lib/pollWhileVisible';
 import { buildLiguillaModel, liguillaTieKey, parseLiguillaPredictions, setLiguillaScore, type LiguillaPredictions } from '@/lib/liguilla';
 import LiguillaScorecard from './LiguillaScorecard';
@@ -166,14 +166,11 @@ rounds: initialRounds, apiBase, teamStyle = 'flag', compId, emblem, trophyImage,
   // prefers a real result over a pick, so newly-decided matches just take over.
   useEffect(() => {
     if (readOnly || !poll || finalDecided) return;
-    const controller = new AbortController();
-    let pending = false;
-    async function pollBracket() {
-      if (pending) return;
-      pending = true;
+    let mounted = true;
+    async function pollBracket(signal: AbortSignal) {
       try {
-        const res = await fetch(`${apiBase}/bracket`, { cache: 'no-store', signal: controller.signal });
-        if (controller.signal.aborted) return;
+        const res = await fetch(`${apiBase}/bracket`, { cache: 'no-store', signal });
+        if (!mounted) return;
         if (!res.ok) {
           if (!feedFailed.current) {
             trackFeedFailure('bracket', res.status);
@@ -182,7 +179,7 @@ rounds: initialRounds, apiBase, teamStyle = 'flag', compId, emblem, trophyImage,
           return;
         }
         const data = (await res.json()) as BracketRound[];
-        if (controller.signal.aborted) return;
+        if (!mounted) return;
         if (Array.isArray(data) && data.length) {
           // A corrected leg can change the series winner. Always recompute it from the new official scores.
           setRounds((prev) => twoLegs ? data : mergeRounds(prev, data));
@@ -192,16 +189,16 @@ rounds: initialRounds, apiBase, teamStyle = 'flag', compId, emblem, trophyImage,
           feedFailed.current = false;
         }
       } catch {
-        if (controller.signal.aborted) return;
+        if (!mounted) return;
         if (!feedFailed.current) {
           trackFeedFailure('bracket');
           feedFailed.current = true;
         }
-      } finally { pending = false; }
+      }
     }
     const stop = pollWhileVisible(pollBracket, 10_000);
     return () => {
-      controller.abort();
+      mounted = false;
       stop();
     };
   }, [apiBase, poll, readOnly, twoLegs, finalDecided]);
@@ -256,12 +253,14 @@ rounds: initialRounds, apiBase, teamStyle = 'flag', compId, emblem, trophyImage,
   function openTie(match: BracketMatch) {
     const key = liguillaTieKey(match);
     if (!model?.ties[key]) return;
+    trackEvent('Feature used', { action: 'bracket-tie-open' });
     opener.current = document.activeElement;
     setSelected(key);
     requestAnimationFrame(() => document.getElementById('liguilla-scorecard')?.focus());
   }
 
   function share() {
+    trackEvent('Feature used', { action: 'bracket-share' });
     const origin =
       typeof window !== 'undefined'
         ? window.location.origin
@@ -284,6 +283,7 @@ rounds: initialRounds, apiBase, teamStyle = 'flag', compId, emblem, trophyImage,
   }
 
   function handlePick(depth: number, matchIndex: number, teamId: string) {
+    trackEvent('Feature used', { action: 'bracket-pick' });
     setPicks((prev) => {
       const next = { ...prev, [`${depth}:${matchIndex}`]: teamId };
       // Changing a result invalidates every prediction that depended on it —
@@ -344,7 +344,7 @@ rounds: initialRounds, apiBase, teamStyle = 'flag', compId, emblem, trophyImage,
             role="tab"
             aria-selected={mode === 'live'}
             className={`bracket-mode${mode === 'live' ? ' bracket-mode--active' : ''}`}
-            onClick={() => setMode('live')}
+            data-ux-action="bracket-live" onClick={() => setMode('live')}
           >
             {t(!projected && (twoLegs || poll) ? 'bracket.liveResults' : 'bracket.projectionTab')}
           </button>
@@ -353,7 +353,7 @@ rounds: initialRounds, apiBase, teamStyle = 'flag', compId, emblem, trophyImage,
             role="tab"
             aria-selected={mode === 'predict'}
             className={`bracket-mode${mode === 'predict' ? ' bracket-mode--active' : ''}`}
-            onClick={() => setMode('predict')}
+            data-ux-action="bracket-predict" onClick={() => setMode('predict')}
           >
             {t('bracket.buildYours')}
           </button>
@@ -374,7 +374,7 @@ rounds: initialRounds, apiBase, teamStyle = 'flag', compId, emblem, trophyImage,
             </svg>
             {t('bracket.share')}
           </button>
-          <button type="button" className="bracket-reset" onClick={() => twoLegs ? saveForecasts({}) : setPicks({})}>
+          <button type="button" data-ux-action="bracket-reset" className="bracket-reset" onClick={() => twoLegs ? saveForecasts({}) : setPicks({})}>
             {t('bracket.reset')}
           </button>
         </div>

@@ -24,7 +24,6 @@ function Clip({ video }: { video: MatchVideo }) {
     <figure className="mh-clip">
       <div className="mh-frame">
         {playing && safeMp4 ? (
-          // eslint-disable-next-line jsx-a11y/media-has-caption
           <video
             className="mh-video"
             src={safeMp4}
@@ -36,7 +35,7 @@ function Clip({ video }: { video: MatchVideo }) {
         ) : (
           <button
             type="button"
-            className="mh-thumb-btn"
+            data-ux-action="highlight-play" className="mh-thumb-btn"
             onClick={() => safeMp4 && setPlaying(true)}
             disabled={!safeMp4}
             aria-label={t('matchDetails.playHighlight', video.headline)}

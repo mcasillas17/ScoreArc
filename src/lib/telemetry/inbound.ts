@@ -47,9 +47,14 @@ function observeImageBody(response: Response, finish: (outcome: string, bytes: n
 export function observeApiRoute<R extends Request, Args extends unknown[]>(endpoint: string,
   handler: (request: R, ...args: Args) => Promise<Response>) {
   return async (request: R, ...args: Args): Promise<Response> => {
-    if (!httpHealthEnabled()) return handler(request, ...args);
-    const requestId = crypto.randomUUID();
     const started = performance.now();
+    // Response-ready time is available to same-origin clients even when logging is off.
+    const timed = (response: Response) => {
+      response.headers.append('Server-Timing', `app;dur=${Math.max(0, Math.round(performance.now() - started))}`);
+      return response;
+    };
+    if (!httpHealthEnabled()) return timed(await handler(request, ...args));
+    const requestId = crypto.randomUUID();
     function emit(status: number | null, outcome: string, appError?: string, bytes?: number) {
       emitHttpHealth({ direction: 'inbound', dependency: 'self', endpoint, method: request.method === 'HEAD' ? 'HEAD' : 'GET',
         status, outcome: request.signal.aborted ? 'cancelled' : outcome, appError, bytes, requestId,
@@ -57,7 +62,7 @@ export function observeApiRoute<R extends Request, Args extends unknown[]>(endpo
     }
     return withHealthContext({ requestId }, async () => {
       let response: Response;
-      try { response = await handler(request, ...args); }
+      try { response = timed(await handler(request, ...args)); }
       catch (error) { emit(null, 'exception'); throw error; }
       if (endpoint === 'og' && request.method !== 'HEAD' && response.ok && response.body) {
         return observeImageBody(response, (outcome, bytes) => emit(response.status, outcome, undefined, bytes));

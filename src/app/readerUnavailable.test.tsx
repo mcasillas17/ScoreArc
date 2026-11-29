@@ -34,7 +34,7 @@ function emptyStore(): DataStore {
     getMatchSummary: async () => { throw new Error('unused summary'); },
   };
 }
-type CollectionMethod = 'getMatches' | 'getUpcoming' | 'getLiveWindow' | 'getStandings' | 'getEditionTeams' | 'getLeaders' | 'getBracket';
+type CollectionMethod = 'getFixtures' | 'getUpcoming' | 'getLiveWindow' | 'getStandings' | 'getEditionTeams' | 'getLeaders' | 'getBracket';
 function scenario(method?: CollectionMethod, readerMode = true) {
   const calls: string[] = [];
   const reader = emptyStore();
@@ -82,15 +82,35 @@ describe('enabled reader unavailability reaches website consumers', () => {
     { name: 'cup page', fail: 'getBracket' as const, read: () => Workspace(season('world-cup')) },
   ])('repeats the banner with the rest of the $name after a later read fails', async ({ fail, read }) => {
     const reader = emptyStore(); const espn = emptyStore();
-    reader.getMatches = vi.fn(async () => [match('reader-only')]);
-    espn.getMatches = vi.fn(async () => [match('espn-only')]);
+    reader.getFixtures = vi.fn(async () => [match('reader-only')]);
+    espn.getFixtures = vi.fn(async () => [match('espn-only')]);
     reader[fail] = async () => { throw new ReaderFailure('network'); };
     selected.store = createSelectedDataStore({ source: 'reader', espn, reader: () => reader });
     const rendered = JSON.stringify(await read());
     expect(rendered).toContain('espn-only');
     expect(rendered).not.toContain('reader-only');
-    expect(espn.getMatches).toHaveBeenCalledOnce();
+    expect(espn.getFixtures).toHaveBeenCalledOnce();
   });
+  it('starts fallback immediately when standings fails while its sibling is still pending', async () => {
+    vi.useFakeTimers();
+    const reader = emptyStore();
+    const espn = emptyStore();
+    const onFallback = vi.fn();
+    const leaders = Promise.withResolvers<{ scorers: []; assists: [] }>();
+    reader.getLeaders = () => leaders.promise;
+    reader.getStandings = async () => { throw new ReaderFailure('network'); };
+    selected.store = createSelectedDataStore({ source: 'reader', espn, reader: () => reader, onFallback });
+    const page = StandingsPage(season('premier-league', '2026-27'));
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(onFallback).toHaveBeenCalledWith('network');
+    } finally {
+      leaders.resolve({ scorers: [], assists: [] });
+      await page;
+      vi.useRealTimers();
+    }
+  });
+
   it('repeats the complete homepage collection after one competition leader read fails', async () => {
     const reader = emptyStore(); const espn = emptyStore();
     reader.getLiveWindow = async () => [match('reader-only')];
@@ -144,7 +164,7 @@ describe('enabled reader unavailability reaches website consumers', () => {
     await expect(read()).resolves.toBeDefined();
     expect(test.calls).not.toContain('reader');
   });
-  it.each(['getMatches', 'getUpcoming'] as const)('banner propagates exhausted %s instead of an empty band', async method => {
+  it.each(['getFixtures', 'getUpcoming'] as const)('banner propagates exhausted %s instead of an empty band', async method => {
     const test = scenario(method);
     await expect(getBannerFeed(resolveSeason('world-cup', '2026')!, test.store)).rejects.toBe(test.exhausted);
     expect(test.calls).toEqual(['reader', 'espn']);

@@ -66,14 +66,14 @@ describe('source-bound frontend operations', () => {
   });
 
   it('cancels a pending reader slug join and repeats the summary within the operation deadline', async () => {
-    const empty: MatchSummaryData = { scorers: [], cards: [], stats: null, winProbability: null, lineups: null,
+    const summary: MatchSummaryData = { scorers: [{ teamId: 'a', player: 'Linkable', minute: '1', penalty: false, shootout: false, ownGoal: false, athleteId: '1' }], cards: [], stats: null, winProbability: null, lineups: null,
       videos: [], shootoutDetail: null, info: null, form: null, commentary: [], h2h: [] };
     let cancelled = false;
     let fallbackReads = 0;
-    const espn = stub({ getMatchSummary: async () => { fallbackReads++; return { ...empty, commentary: [{ minute: '', text: 'ESPN' }] }; },
+    const espn = stub({ getMatchSummary: async () => { fallbackReads++; return { ...summary, commentary: [{ minute: '', text: 'ESPN' }] }; },
       getEditionTeams: async () => [] });
     const source = createSelectedDataStore({ source: 'reader', espn, readerTimeoutMs: 850, totalTimeoutMs: 2000,
-      reader: ({ signal }) => stub({ getMatchSummary: async () => empty,
+      reader: ({ signal }) => stub({ getMatchSummary: async () => summary,
         getEditionTeams: () => new Promise((_resolve, reject) => signal.addEventListener('abort', () => {
           cancelled = true; reject(signal.reason);
         }, { once: true })),
@@ -136,15 +136,15 @@ describe('source-bound frontend operations', () => {
   it('reruns banner selection when its reader current-week read fails', async () => {
     let readerUpcoming = 0;
     const source = selected(stub({
-      getMatches: async () => { throw new ReaderFailure('network'); },
+      getFixtures: async () => { throw new ReaderFailure('network'); },
       getUpcoming: async () => { readerUpcoming += 1; return [match('reader', 'scheduled')]; },
-    }), stub({ getMatches: async () => [match('espn', 'scheduled')] }));
+    }), stub({ getFixtures: async () => [match('espn', 'scheduled')] }));
     expect(await getBannerFeed(rc, source)).toMatchObject({ weekOnly: true, matches: [{ id: 'espn' }] });
     expect(readerUpcoming).toBe(0);
   });
 
   it('preserves ESPN banner degradation when the current week fails', async () => {
-    const espn = stub({ getMatches: async () => { throw new Error('offline'); }, getUpcoming: async () => [match('next', 'scheduled')] });
+    const espn = stub({ getFixtures: async () => { throw new Error('offline'); }, getUpcoming: async () => [match('next', 'scheduled')] });
     expect(await getBannerFeed(rc, espn)).toMatchObject({ weekOnly: false, matches: [{ id: 'next' }] });
   });
 });

@@ -123,7 +123,7 @@ export default function SquadTable({
                 <button
                   type="button"
                   className="sq-sort"
-                  onClick={() => sortBy(c.key)}
+                  data-ux-action="squad-sort" onClick={() => sortBy(c.key)}
                   aria-label={t(c.labelKey)}
                   title={t(c.labelKey)}
                 >

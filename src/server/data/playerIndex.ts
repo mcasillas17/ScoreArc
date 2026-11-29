@@ -1,7 +1,8 @@
 import { supportsResource, type CompetitionSeason } from './competitions';
-import type { MatchSummaryData, PlayerProfile, SquadPlayer, Team } from './types';
+import type { MatchSummaryData, PlayerProfile } from './types';
 import { dataStore, type DataStore } from './store';
 import { buildSlugMap, isValidPlayerSlug, type ResolvedPlayer, type SlugEntry } from './playerIdentity';
+import { mapConcurrent } from './mapConcurrent';
 import { ReaderFailure } from './readerTransport';
 import { isSampledComparisonStore } from './readerComparison';
 import { isReaderOperationStore, runDataOperation } from './sourceSelection';
@@ -80,14 +81,17 @@ export function loadMatchSummaryWithSlugs(
   return runDataOperation(store, async (source) => {
     const summary = await source.getMatchSummary(rc, id, home, away);
     if (isReaderOperationStore(source)) return withSummaryPlayerSlugs(rc, summary, source);
+    const links = new AbortController();
+    const linkSignal = signal ? AbortSignal.any([signal, links.signal]) : links.signal;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
-        withSummaryPlayerSlugs(rc, summary, source),
+        withSummaryPlayerSlugs(rc, summary, source, linkSignal),
         new Promise<typeof summary>((resolve) => { timer = setTimeout(() => resolve(summary), 800); }),
       ]);
     } finally {
       clearTimeout(timer);
+      links.abort();
     }
   }, signal);
 }
@@ -114,16 +118,15 @@ export async function competitionPlayerIndex(
 ): Promise<PlayerIndex> {
   return runDataOperation(store, async (source) => {
     const teams = await source.getEditionTeams(rc);
-    const squads: { team: Team; squad: SquadPlayer[] }[] = [];
-    for (let i = 0; i < teams.length; i += 4) {
-      squads.push(...await Promise.all(teams.slice(i, i + 4).map(async team => ({
-        team, squad: await source.getSquad(rc, team.id).catch(error => {
-          if (onSquadError) onSquadError(error);
-          else if (!rc.season.archiveRosters || !missingArchiveRoster(error)) throw error;
-          return [];
-        }),
-      }))));
-    }
+    const squads = await mapConcurrent(teams, 4, async team => {
+      signal?.throwIfAborted();
+      const squad = await source.getSquad(rc, team.id).catch(error => {
+        if (onSquadError) onSquadError(error);
+        else if (!rc.season.archiveRosters || !missingArchiveRoster(error)) throw error;
+        return [];
+      });
+      return { team, squad };
+    });
 
     const entries: SlugEntry[] = [];
     const seenAthletes = new Map<string, Omit<DirectoryPlayer, 'slug'>>();
@@ -171,10 +174,10 @@ export async function withPlayerSlugs<T extends { athleteId: string | null; play
 ): Promise<T[]> {
   if (leaders.length === 0 || !supportsResource(rc.season, 'players') || !supportsResource(rc.season, 'squad')) return leaders;
   try {
-    const index = await competitionPlayerIndex(rc, store);
+    const index = leaders.some(leader => leader.athleteId) ? await competitionPlayerIndex(rc, store) : undefined;
     return leaders.map((leader) => ({
       ...leader,
-      playerSlug: leader.athleteId ? index.byProvider.get(leader.athleteId) ?? null : null,
+      playerSlug: leader.athleteId ? index?.byProvider.get(leader.athleteId) ?? null : null,
     }));
   } catch (error) {
     if (isReaderOperationStore(store)) throw error;
@@ -197,11 +200,14 @@ export async function withSummaryPlayerSlugs(
   rc: CompetitionSeason,
   summary: MatchSummaryData,
   store: DataStore = dataStore,
+  signal?: AbortSignal,
 ): Promise<MatchSummaryData> {
   if (!supportsResource(rc.season, 'players') || !supportsResource(rc.season, 'squad')) return summary;
   try {
-    const index = await competitionPlayerIndex(rc, store);
-    const slugFor = (athleteId: string | null) => (athleteId ? index.byProvider.get(athleteId) ?? null : null);
+    const hasId = (entry: { athleteId: string | null }) => Boolean(entry.athleteId);
+    const needsIndex = summary.scorers.some(hasId) || summary.lineups?.home.players.some(hasId) || summary.lineups?.away.players.some(hasId);
+    const index = needsIndex ? await competitionPlayerIndex(rc, store, signal) : undefined;
+    const slugFor = (athleteId: string | null) => (athleteId ? index?.byProvider.get(athleteId) ?? null : null);
     const withSlug = <T extends { athleteId: string | null; playerSlug?: string | null }>(entry: T): T => ({
       ...entry,
       playerSlug: slugFor(entry.athleteId),
