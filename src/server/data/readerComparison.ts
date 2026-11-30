@@ -42,7 +42,8 @@ export function bindDataReads(read: Read, news: DataStore['getNews']): DataStore
     getNews: news,
     getTeam: (rc, id) => read('getTeam', rc, [id], s => s.getTeam(rc, id)),
     getSquad: (rc, id, freshness) => read('getSquad', rc, [id, freshness], s => s.getSquad(rc, id, freshness)),
-    getPlayer: (rc, id, rosterTeamId, signal) => read('getPlayer', rc, [id, rosterTeamId], s => s.getPlayer(rc, id, rosterTeamId, signal), signal),
+    getPlayer: (rc, id, rosterTeamId, signal, onOverview) => read('getPlayer', rc, [id, rosterTeamId],
+      s => onOverview ? s.getPlayer(rc, id, rosterTeamId, signal, onOverview) : s.getPlayer(rc, id, rosterTeamId, signal), signal),
   };
 }
 

@@ -1,5 +1,5 @@
 import { supportsResource, type CompetitionSeason } from './competitions';
-import type { MatchSummaryData, PlayerProfile, Team } from './types';
+import type { MatchSummaryData, PlayerOverview, PlayerProfile, Team } from './types';
 import { dataStore, type DataStore } from './store';
 import { buildSlugMap, isValidPlayerSlug, type ResolvedPlayer, type SlugEntry } from './playerIdentity';
 import { missingArchiveRoster } from './providers/espn-edition';
@@ -38,6 +38,7 @@ export function loadPlayerBySlug(
   slug: string,
   store: DataStore = dataStore,
   signal?: AbortSignal,
+  onOverview?: (overview: PlayerOverview) => void,
 ): Promise<PlayerProfile | null> {
   if (!isValidPlayerSlug(slug)) return Promise.resolve(null);
   return runDataOperation(store, async (source) => {
@@ -64,6 +65,9 @@ export function loadPlayerBySlug(
       return null;
     }
     const teamId = index.directory.players.find(player => player.slug === slug)?.teamId;
+    // A sampled comparison or reader fallback must finish choosing its source
+    // before any part of the response can reach the browser.
+    if (onOverview && espnIndexSources.has(source)) return source.getPlayer(rc, resolved.providerId, teamId, signal, onOverview);
     return source.getPlayer(rc, resolved.providerId, teamId, signal);
   }, signal);
 }

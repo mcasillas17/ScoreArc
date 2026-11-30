@@ -77,6 +77,41 @@ function setup(wrongLeague = false, missing?: 'bio' | 'athlete', cacheProfiles =
   return { store: createDataStore({ fetchJson, loadSquad, cache, cacheProfiles }), fetchJson, loadSquad, cache };
 }
 
+it('publishes the verified roster header while enrichment is still pending, including for a page joining an API read', async () => {
+  const { store, fetchJson } = setup();
+  const fetch = fetchJson.getMockImplementation()!;
+  const bio = Promise.withResolvers<void>();
+  fetchJson.mockImplementation(async address => {
+    if (address.endsWith('/bio')) await bio.promise;
+    return fetch(address);
+  });
+  const first = store.getPlayer(rc, athleteId, belgium.id);
+  const overview = vi.fn();
+  const second = store.getPlayer(rc, athleteId, belgium.id, undefined, overview);
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    expect(overview).toHaveBeenCalledOnce();
+    expect(overview.mock.calls[0][0]).toMatchObject({ name: 'Jérémy Doku', team: belgium, jersey: '11' });
+  } finally {
+    bio.resolve();
+  }
+  const [a, b] = await Promise.all([first, second]);
+  expect(a).toEqual(b);
+  expect(a?.career).toHaveLength(1);
+  expect(a).toMatchObject(overview.mock.calls[0][0]);
+  expect(fetchJson.mock.calls.filter(([url]) => url.endsWith('/bio'))).toHaveLength(1);
+});
+
+it('withholds the header if athlete identity contradicts the verified roster', async () => {
+  const { store, fetchJson } = setup();
+  const fetch = fetchJson.getMockImplementation()!;
+  fetchJson.mockImplementation(async address => address.endsWith('/athletes/' + athleteId)
+    ? { athlete: { ...(await fetch(address))!.athlete!, id: '99999', displayName: 'Other athlete' } } : fetch(address));
+  const overview = vi.fn();
+  await expect(store.getPlayer(rc, athleteId, belgium.id, undefined, overview)).resolves.toBeNull();
+  expect(overview).not.toHaveBeenCalled();
+});
+
 it('shares verified current profiles between workers, refreshes once at expiry, and rolls ages over at midnight UTC', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   try {
