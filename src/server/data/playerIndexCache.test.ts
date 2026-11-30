@@ -277,3 +277,64 @@ it('retries only the unavailable club, including across workers, and expires eac
     vi.unstubAllGlobals();
   }
 });
+
+it('keeps a verified 2002 player available during an unrelated outage and retries uncertain misses', async () => {
+  const edition = resolveSeason('world-cup', '2002')!;
+  const { store, source } = espn();
+  const outage = Object.assign(new Error('provider unavailable'), { status: 503 });
+  store.getSquad.mockImplementation(async (_rc, id) => {
+    if (id === '1') throw outage;
+    return [athlete('19278', 'Davor Vugrinec')];
+  });
+  store.getPlayer.mockResolvedValue({ id: '19278', team: clubs[1] } as PlayerProfile);
+  await expect(loadPlayerBySlug(edition, 'davor-vugrinec', source)).resolves.toMatchObject({ id: '19278', team: clubs[1] });
+  await expect(loadPlayerBySlug(edition, 'unknown', source)).rejects.toBe(outage);
+  expect(dataCache.size).toBe(0);
+});
+
+// ESPN has 2006 squads for England and 30 other entrants. Its Mexico roster
+// is a 404. A valid empty collection is another possible archive response.
+it('reuses verified archive coverage after restart and rechecks a missing team the following day', async () => {
+  const edition = resolveSeason('world-cup', '2006')!;
+  const entrants = ['448', '203', '469'].map(id => ({ ...clubs[0], id }));
+  const start = Date.now();
+  const reads: string[] = [];
+  let recovered = false;
+  vi.stubGlobal('fetch', async (input: string) => {
+    const url = new URL(input);
+    expect(url.search).toBe('?season=2006');
+    const id = url.pathname.split('/').at(-2)!;
+    reads.push(id);
+    if (id === '203' && !recovered) return new Response(null, { status: 404 });
+    const athletes = id === '448' ? [{ id: '1', displayName: 'David James' }]
+      : id === '203' ? [{ id: '2', displayName: 'Recovered Player' }] : [];
+    return Response.json({ status: 'success', team: { id }, season: { year: 2006, displayName: '2006 FIFA World Cup' }, athletes });
+  });
+  async function worker() {
+    vi.resetModules();
+    const { espnDataStore } = await import('./store');
+    const { espnIndexSources } = await import('./playerIndexCache');
+    const { loadPlayerBySlug, competitionPlayerIndex } = await import('./playerIndex');
+    const source = { ...espnDataStore, getEditionTeams: async () => entrants };
+    espnIndexSources.add(source);
+    return { directory: () => competitionPlayerIndex(edition, source), miss: () => loadPlayerBySlug(edition, 'ernest-nuamah', source) };
+  }
+  try {
+    let site = await worker();
+    expect((await site.directory()).directory).toMatchObject({ totalTeams: 3, teamsWithRoster: 1, players: [{ slug: 'david-james' }] });
+    expect(reads.splice(0).sort()).toEqual(['203', '448', '469']);
+    await expect(site.miss()).resolves.toBeNull();
+    expect(reads).toEqual([]);
+    vi.setSystemTime(start + 3_600_000);
+    site = await worker();
+    await expect(site.miss()).resolves.toBeNull();
+    expect(reads).toEqual([]);
+    recovered = true;
+    vi.setSystemTime(start + 86_400_001);
+    await site.miss();
+    expect((await site.directory()).bySlug.get('recovered-player')?.providerId).toBe('2');
+    expect(reads.sort()).toEqual(['203', '448', '469']);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

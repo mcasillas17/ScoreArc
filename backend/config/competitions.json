@@ -16,6 +16,7 @@
         "label": "1998",
         "monitored": false,
         "publication": "archive",
+        "archiveRosters": false,
         "resources": [
           "scores",
           "standings",
@@ -23,8 +24,6 @@
           "summary",
           "leaders",
           "teams",
-          "squad",
-          "players",
           "participation",
           "plays",
           "officials",

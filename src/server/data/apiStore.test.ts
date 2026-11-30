@@ -143,6 +143,12 @@ it('maps live, upcoming, bracket, team and squad without enriching lightweight r
   expect(calls.filter(url => url.includes('/matches?')).every(url => !url.includes('detail'))).toBe(true);
 });
 
+it('rejects current-roster evidence for a historical World Cup squad', async () => {
+  const { store } = harness(path => path.endsWith('/squad')
+    ? result([], { squad: 'team-season', identity: 'team-season', seasonStats: 'team-season' }) : undefined);
+  await expect(store.getSquad(resolveSeason('world-cup', '2006')!, '448')).rejects.toMatchObject({ reason: 'metadata' });
+});
+
 it('retains the reader’s verified playoff match when its standings are unavailable', async () => {
   const scope = { ...rc, season: { ...rc.season, computedTables: undefined, playoffFormat: 'nwsl' as const } };
   const match = { id: rawMatch.id, round: 'quarterfinals', kickoff: rawMatch.kickoff,

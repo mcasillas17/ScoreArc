@@ -3,7 +3,7 @@ import { cachedCurrentPlayer, PLAYER_PROFILE_TTL } from './playerProfileCache';
 import { configuredDataStore } from './configuredStore';
 import { healthContext, type DependencyFault } from '@/lib/telemetry/http';
 import { comparisonFault } from './readerComparison';
-import { espnIndexSources, rosterObservedAt, ROSTER_FRESH_MS } from './playerIndexCache';
+import { espnIndexSources, rosterObservedAt, rosterFreshMs } from './playerIndexCache';
 import { ReaderFailure } from './readerTransport';
 import { providerReference } from './readerIdentity';
 import { trackReaderFallback } from '@/lib/telemetry/server';
@@ -43,7 +43,7 @@ import { loadPlayerGameLog } from './providers/espn-player-log';
 import { archiveRosterProfile, mapAthleteProfile, mapScopedAthleteOverview, overviewRosterTeams, mapAthleteBio, completeAthleteBio } from './providers/espn-athlete';
 import { configuredPhaseTables } from './leaguesCupTables';
 import { computeOverallTable } from './mlsTables';
-import { EspnEditionError, verifyRosterEdition, verifySummaryEdition, verifyStandingsEdition, verifyLeadersEdition, requiresEditionEvidence, providerYear } from './providers/espn-edition';
+import { EspnEditionError, missingArchiveRoster, verifyRosterEdition, verifySummaryEdition, verifyStandingsEdition, verifyLeadersEdition, requiresEditionEvidence, providerYear } from './providers/espn-edition';
 import { mapNews, mapAttributedNews } from './providers/espn-news';
 import { mapStandings, StandingsStatsError } from './providers/espn-standings';
 import { isBracketPlaceholder, mapBracket } from './providers/espn-bracket';
@@ -111,7 +111,7 @@ async function fetchSquad(rc: CompetitionSeason, teamId: string, fetchJson: Scor
   });
   const count = verifyRosterEdition(raw, rc, teamId);
   if (count > MAX_SQUAD_PLAYERS) throw new EspnEditionError('partial', 'roster');
-  const squad = mapTeamRoster(raw, rc.season.archiveRosters ? null : asOfDate);
+  const squad = mapTeamRoster(raw, year !== undefined ? null : asOfDate);
   if (squad.length !== count || squad.some(player => !providerReference(player.id) || !player.name.trim()) ||
       new Set(squad.map(player => player.id)).size !== count) throw new EspnEditionError('partial', 'roster');
   return squad;
@@ -316,7 +316,7 @@ export function createDataStore(deps: DataDeps): DataStore {
   async function loadSquad(rc: CompetitionSeason, teamId: string, asOfDate = rosterDate(rc), signal?: AbortSignal, freshness?: 'refresh'): Promise<SquadPlayer[]> {
     const k = key(rc, `squad:${teamId}:${asOfDate ?? 'archive'}`);
     const cached = deps.cache.get(k) as SquadPlayer[] | undefined;
-    const verifyAfter = freshness ? now() - ROSTER_FRESH_MS : undefined;
+    const verifyAfter = freshness ? now() - rosterFreshMs(rc) : undefined;
     if (cached && (verifyAfter === undefined || (cached.length && (rosterObservedAt.get(cached) ?? -Infinity) >= verifyAfter))) return cached;
     signal?.throwIfAborted();
     const save = (squad: SquadPlayer[]) => {
@@ -547,14 +547,14 @@ export function createDataStore(deps: DataDeps): DataStore {
       if (matchDerivedMembership(rc) && !(await getEditionTeams(rc)).some(team => team.id === teamId)) return [];
       try {
         const squad = await loadSquad(rc, teamId, rosterDate(rc), undefined, freshness);
-        if (freshness && squad.length === 0) throw new EspnEditionError('partial', 'roster');
+        if (freshness && rc.season.publication !== 'archive' && squad.length === 0) throw new EspnEditionError('partial', 'roster');
         return squad;
       } catch (error) {
         if (freshness) {
           healthContext().onDependencyFailure?.('espn', comparisonFault(error));
           throw error;
         }
-        if (deps.propagateUnavailable || rc.season.archiveRosters) throw error;
+        if (deps.propagateUnavailable || rc.season.publication === 'archive') throw error;
         healthContext().onDependencyFailure?.('espn', comparisonFault(error));
         return [];
       }
@@ -604,7 +604,12 @@ export function createDataStore(deps: DataDeps): DataStore {
         for (const team of teams) {
           if (candidates && !candidates.includes(team.id)) continue;
           signal?.throwIfAborted();
-          const player = (await loadSquad(rc, team.id, asOfDate, signal)).find(row => row.id === athleteId);
+          const squad = await loadSquad(rc, team.id, asOfDate, signal).catch(error => {
+            if (!missingArchiveRoster(rc, error)) throw error;
+            healthContext().onDependencyFailure?.('espn', comparisonFault(error));
+            return [];
+          });
+          const player = squad.find(row => row.id === athleteId);
           if (player) return { team, player };
         }
         return null;
@@ -739,14 +744,16 @@ async function readEspnSquad(competitionId: string, seasonId: string, teamId: st
 // stable native representation in independently minified page and API bundles.
 async function loadEspnSquad(rc: CompetitionSeason, teamId: string, asOfDate: string | undefined, verifyAfter?: number) {
   const args = [rc.competition.id, rc.season.id, teamId, asOfDate] as const;
+  const archive = rc.season.publication === 'archive';
+  const requirePlayers = verifyAfter !== undefined && !archive;
   let updating: ReturnType<typeof readEspnSquad> | undefined;
   const refresh = (...params: typeof args) => updating ??= readEspnSquad(...params).then(result => {
-    if (verifyAfter !== undefined && !result.squad.length) throw new EspnEditionError('partial', 'roster');
+    if (requirePlayers && !result.squad.length) throw new EspnEditionError('partial', 'roster');
     return result;
   });
-  const read = unstable_cache(refresh.bind(null), ['espn-squad-v6'], { revalidate: ROSTER_FRESH_MS / 1000 });
+  const read = unstable_cache(refresh.bind(null), [archive ? 'espn-archive-squad-v1' : 'espn-squad-v6'], { revalidate: rosterFreshMs(rc) / 1000 });
   let result = await read(...args);
-  if (verifyAfter !== undefined && (result.observedAt < verifyAfter || !result.squad.length)) {
+  if (verifyAfter !== undefined && (result.observedAt < verifyAfter || (requirePlayers && !result.squad.length))) {
     result = await refresh(...args);
   }
   rosterObservedAt.set(result.squad, result.observedAt);
