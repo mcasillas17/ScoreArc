@@ -117,14 +117,15 @@ async function archived2002(reader?: string) {
   const espn = createDataStore({ cache: new TtlCache(), fetchJson: boundedFetchJson });
   const edition = resolveSeason('world-cup', '2002')!;
   return {
-    events, load: (slug: string) => loadPlayerBySlug(edition, slug),
+    events, espn, edition, load: (slug: string) => loadPlayerBySlug(edition, slug),
     fromEspn: (slug: string) => loadPlayerBySlug(edition, slug, espn),
+    byId: (id: string) => espn.getPlayer(edition, id),
     croatia: () => espn.getSquad(edition, '477'),
     directory: () => competitionPlayerIndex(edition),
   };
 }
 
-it('keeps a missing 2002 roster inconclusive for an unknown player, while a verified teammate still resolves', async () => {
+it('keeps a missing 2002 roster inconclusive while resolving only published player profiles', async () => {
   const { load, events, croatia } = await archived2002();
   expect((await croatia()).find(row => row.id === '19278')).toMatchObject({ age: null, position: '-' });
   await expect(load('davor-vugrinec')).resolves.toMatchObject({
@@ -132,8 +133,26 @@ it('keeps a missing 2002 roster inconclusive for an unknown player, while a veri
   });
   expect(events.filter(e => e.type === 'read' && e.endpoint === 'getSquad' && e.espnStatus === 404)).toHaveLength(2);
   expect(events).toContainEqual(expect.objectContaining({ type: 'operation', served: 'espn', decision: 'inconclusive' }));
-  await expect(load('unseen-player')).rejects.toMatchObject({ status: 404 });
-  expect(events).toContainEqual(expect.objectContaining({ type: 'operation', served: 'error', decision: 'inconclusive' }));
+  await expect(load('unseen-player')).resolves.toBeNull();
+  expect(events.at(-1)).toMatchObject({ type: 'operation', served: 'espn', decision: 'inconclusive' });
+});
+
+it('resolves a direct athlete read from a verified 2002 roster after an entrant with no roster', async () => {
+  const { byId } = await archived2002();
+  await expect(byId('19278')).resolves.toMatchObject({ name: 'Davor Vugrinec', team: { id: '477' }, age: null, gameLog: [] });
+});
+
+it('rechecks an archived reader roster 404 against the ESPN edition before declaring the profile missing', async () => {
+  const { espn, edition } = await archived2002();
+  const { createSelectedDataStore } = await import('./sourceSelection');
+  const { loadPlayerBySlug } = await import('./playerIndex');
+  const { ReaderFailure } = await import('./readerTransport');
+  const selected = createSelectedDataStore({ source: 'reader', espn, reader: () => ({ ...espn,
+    getSquad: async () => { throw new ReaderFailure('http', false, 404); },
+    getPlayer: async () => { throw new Error('unverified reader membership'); },
+  }) });
+  await expect(loadPlayerBySlug(edition, 'davor-vugrinec', selected)).resolves.toMatchObject({ name: 'Davor Vugrinec', team: { id: '477' } });
+  await expect(loadPlayerBySlug(edition, 'unseen-player', selected)).resolves.toBeNull();
 });
 
 // The Go test starts its real reader on the disposable archive database and runs this case.
@@ -154,5 +173,5 @@ it.skipIf(!origin)('resolves the 2002 player slug through the imported Go reader
   expect(compareSemantic('getPlayer', player, await fromEspn('davor-vugrinec'))).toMatchObject({
     unequal: false, truncated: false, differences: [],
   });
-  await expect(load('unseen-player')).rejects.toMatchObject({ status: 404 });
+  await expect(load('unseen-player')).resolves.toBeNull();
 }, 25_000);

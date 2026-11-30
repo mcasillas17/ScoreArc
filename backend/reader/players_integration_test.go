@@ -30,7 +30,9 @@ func TestPlayerReadIntegration(t *testing.T) {
 	}
 	exec(`INSERT INTO player(id,full_name,birth_date,nationality,position) VALUES ($1,'Ali Avila',NULL,'Mexico','Forward'),($2,'Same Name',NULL,NULL,NULL)`, testPlayerID, emptyPlayerID)
 	exec(`INSERT INTO player_external_ref(source,source_id,player_id) VALUES ('espn','297287',$1),('other','297287',$2)`, testPlayerID, emptyPlayerID)
-	exec(`INSERT INTO squad_membership(competition_id,season_id,team_id,player_id,shirt_number,source) VALUES ('world-cup','2026','nat-arg',$1,9,'espn'),('world-cup','1998','nat-fra',$1,10,'espn')`, testPlayerID)
+	exec(`INSERT INTO season(competition_id,id,label,has_bracket) VALUES ('world-cup','2006','2006',true)`)
+	exec(`INSERT INTO squad_membership(competition_id,season_id,team_id,player_id,shirt_number,source) VALUES
+ ('world-cup','2026','nat-arg',$1,9,'espn'),('world-cup','2006','nat-fra',$1,10,'espn'),('world-cup','1998','nat-fra',$1,10,'espn')`, testPlayerID)
 	exec(`INSERT INTO player_season_stat(competition_id,season_id,player_id,team_id,appearances,sub_ins,goals,assists,shots,source) VALUES ('world-cup','2026',$1,'nat-arg',5,0,3,0,12,'espn')`, testPlayerID)
 	exec(`UPDATE player_season_stat st SET updated_at=sm.updated_at FROM squad_membership sm
  WHERE st.player_id=$1 AND sm.player_id=st.player_id AND st.team_id=sm.team_id AND st.season_id=sm.season_id`, testPlayerID)
@@ -157,10 +159,13 @@ func TestPlayerReadIntegration(t *testing.T) {
 	if get(strings.Replace(playerPath, testPlayerID, emptyPlayerID, 1))["age"] != nil {
 		t.Fatal("future birth date invented age")
 	}
-	// The same canonical player remains readable when that season holds no optional facts.
-	old := get(strings.Replace(playerPath, "/2026/", "/1998/", 1))
+	// A published edition can resolve the same player without optional facts.
+	old := get(strings.Replace(playerPath, "/2026/", "/2006/", 1))
 	if old["team"].(map[string]any)["id"] != "nat-fra" || len(old["totals"].([]any)) != 0 || len(old["gameLog"].([]any)) != 0 {
 		t.Fatalf("scope=%v", old)
+	}
+	if res := performRequest(router, http.MethodGet, strings.Replace(playerPath, "/2026/", "/1998/", 1)); res.Code != http.StatusNotFound {
+		t.Fatalf("unpublished 1998 profile: HTTP %d, want 404", res.Code)
 	}
 	// The existing ingester writer's recorded career preserves source-qualified identity on read.
 	writer, err := writerstore.New(ctx, owner.Config().ConnString())
