@@ -1,6 +1,6 @@
 'use client';
 
-import { espnThumbnail } from '@/lib/espnThumbnail';
+import { imageThumbnail } from '@/lib/imageThumbnail';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Match, Team } from '@/server/data/types';
 import type { TeamStyle } from '@/server/data/competitions';
@@ -50,7 +50,7 @@ function TeamMark({ team, style }: { team: Team; style: TeamStyle }) {
     : (flagUrl(team.abbr) ?? team.crestUrl);
   return src ? (
     // eslint-disable-next-line @next/next/no-img-element
-    <img className="mw-crest" src={espnThumbnail(src, 96)} alt="" loading="lazy" referrerPolicy="no-referrer" />
+    <img className="mw-crest" src={imageThumbnail(src, 96)} alt="" loading="lazy" referrerPolicy="no-referrer" />
   ) : (
     <span className="mw-crest mw-crest--fallback" aria-hidden>{team.abbr}</span>
   );

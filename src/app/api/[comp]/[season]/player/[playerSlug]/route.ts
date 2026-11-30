@@ -18,9 +18,13 @@ export const GET = observeApiRoute('player', async (
     return apiError('NOT_FOUND', 404);
   }
   try {
-    const player = await loadPlayerBySlug(rc, playerSlug, undefined, req.signal);
+    let verifiedTeams: number | undefined;
+    const player = await loadPlayerBySlug(rc, playerSlug, undefined, req.signal, undefined,
+      teams => { verifiedTeams = teams; });
     if (!player) {
-      return apiError('NOT_FOUND', 404);
+      const response = apiError('NOT_FOUND', 404);
+      if (verifiedTeams) response.headers.set('X-ScoreArc-Player-Index-Teams', String(verifiedTeams));
+      return response;
     }
     return Response.json(player, { headers: { 'Cache-Control': apiCacheControl(rc, 'standard') } });
   } catch {

@@ -183,6 +183,51 @@ function assertTestedDeployment(env, deployment, expectedId) {
   }
 }
 
+/** @param {Record<string, string | undefined>} env @param {string} deploymentUrl @param {typeof fetch} fetcher */
+export async function warmPlayerIndexes(env, deploymentUrl, fetcher = fetch) {
+  const hostname = stagedHostname(deploymentUrl);
+  assertVercelRun(env);
+  const read = vercelClient(env, fetcher);
+  const deployment = await read(`v13/deployments/${hostname}`);
+  assertTestedDeployment(env, deployment);
+  if (deployment.url !== hostname) throw new Error('Expected the tested deployment hostname');
+  return probePlayerIndexes(hostname, '', fetcher);
+}
+
+/** @param {string} verified @param {typeof fetch} fetcher */
+export function warmPublishedPlayerIndexes(verified, fetcher = fetch) {
+  return probePlayerIndexes('www.scorearc.futbol', verified, fetcher);
+}
+
+async function probePlayerIndexes(hostname, verified, fetcher) {
+  const registry = JSON.parse(readFileSync(new URL('../backend/config/competitions.json', import.meta.url), 'utf8'));
+  const results = [];
+  // Serial editions retain the normal four-roster concurrency limit.
+  for (const [competitionId, expectedTeams] of [['world-cup', 48], ['premier-league', 20]]) {
+    if (verified.split(',').includes(competitionId)) continue;
+    const competition = registry.find(entry => entry.id === competitionId);
+    const edition = `${competition.id}/${competition.currentSeasonId}`;
+    let teams = null;
+    try {
+      const response = await fetcher(`https://${hostname}/api/${edition}/player/scorearc-index-publication-probe`, {
+        headers: { 'User-Agent': 'ScoreArcPerfCheck/1.0 (player-index release probe)' }, redirect: 'error', signal: AbortSignal.timeout(45_000),
+      });
+      if (response.status === 404 && response.headers.get('cache-control') === 'no-store' &&
+          response.headers.get('x-scorearc-player-index-teams') === String(expectedTeams)) teams = expectedTeams;
+      await response.body?.cancel();
+    } catch { /* The normal lookup repairs an absent or incomplete index. */ }
+    results.push({ edition, teams });
+  }
+  return results;
+}
+
+function reportPlayerIndexes(results) {
+  for (const { edition, teams } of results) {
+    console.log(teams ? `Verified player index for ${edition} (${teams} teams).`
+      : `::warning::Player index publication for ${edition} was not verified. The ordinary lookup remains available.`);
+  }
+}
+
 async function confirmDeployment(env, identifier, read, pause) {
   let deploymentId = identifier.startsWith('dpl_') ? identifier : undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -334,9 +379,22 @@ async function main() {
     await confirmVercelPublication(env, readFileSync(join(env.RUNNER_TEMP, 'production-url.txt'), 'utf8'));
     return;
   }
+  if (command === 'warm-player-indexes') {
+    if (service !== 'frontend') throw new Error('Player index publication is frontend-only');
+    try {
+      const results = await warmPlayerIndexes(env, readFileSync(join(env.RUNNER_TEMP, 'production-url.txt'), 'utf8'));
+      reportPlayerIndexes(results);
+      outputs({ verified: results.filter(result => result.teams).map(result => result.edition.split('/')[0]).join(',') });
+    } catch { console.log('::warning::Staged player indexes unavailable. Retry after confirmed promotion.'); }
+    return;
+  }
   if (command === 'promote-vercel') {
     if (service !== 'frontend') throw new Error('Vercel promotion is frontend-only');
     await promoteVercelPublication(env, readFileSync(join(env.RUNNER_TEMP, 'production-url.txt'), 'utf8'));
+    // A protected stage may reject ordinary GETs. Retry only on the domain
+    // whose deployment ID the promotion check just confirmed.
+    try { reportPlayerIndexes(await warmPublishedPlayerIndexes(env.VERIFIED_PLAYER_INDEXES ?? '')); }
+    catch { console.log('::warning::Player index warming failed after confirmed promotion.'); }
     return;
   }
   if (command === 'verify-ingester') {

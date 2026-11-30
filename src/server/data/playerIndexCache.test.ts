@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resolveSeason } from './competitions';
 import { competitionPlayerIndex, loadPlayerBySlug } from './playerIndex';
-import { espnIndexSources } from './playerIndexCache';
+import { espnIndexSources, rosterObservedAt } from './playerIndexCache';
 import { createSelectedDataStore } from './sourceSelection';
 import { createDataStore } from './store';
 import { TtlCache } from './cache';
+import { withHealthContext } from '@/lib/telemetry/http';
 import { ReaderFailure } from './readerTransport';
 import type { DataStore } from './store';
 import type { PlayerProfile, SquadPlayer } from './types';
@@ -204,6 +205,100 @@ it('isolates unregistered stores from the persistent ESPN index', async () => {
   other.store.getSquad.mockResolvedValue([athlete('99', 'Reader')]);
   expect((await competitionPlayerIndex(rc, other.source)).bySlug.has('reader')).toBe(true);
   expect(other.store.getSquad).toHaveBeenCalledTimes(2);
+});
+
+it('acknowledges release publication only for a verified miss across all canonical ESPN rosters', async () => {
+  const publisher = espn(), visitor = espn();
+  const verified = vi.fn();
+  const probe = () => loadPlayerBySlug(rc, 'scorearc-index-publication-probe', publisher.source, undefined, undefined, verified);
+  publisher.store.getSquad.mockResolvedValueOnce([]);
+  await expect(probe()).rejects.toThrow(/roster/);
+  expect(verified).not.toHaveBeenCalled();
+  publisher.store.getEditionTeams.mockResolvedValueOnce([]);
+  await expect(probe()).resolves.toBeNull();
+  expect(verified).not.toHaveBeenCalled();
+
+  await expect(probe()).resolves.toBeNull();
+  expect(verified).toHaveBeenCalledExactlyOnceWith(2);
+  await loadPlayerBySlug(rc, 'alex-c1', visitor.source, undefined, undefined, verified);
+  expect(visitor.store.getSquad).not.toHaveBeenCalled();
+  expect(visitor.store.getPlayer).toHaveBeenCalledWith(rc, '11', '1', undefined);
+  expect(verified).toHaveBeenCalledTimes(1);
+  espnIndexSources.delete(visitor.source);
+  await loadPlayerBySlug(rc, 'unknown', visitor.source, undefined, undefined, verified);
+  expect(verified).toHaveBeenCalledTimes(1);
+});
+
+it('republishes repaired memberships whose oldest roster expires before the aggregate cache entry', async () => {
+  const initial = espn(), publisher = espn(), visitor = espn();
+  const start = Date.now();
+  initial.store.getSquad.mockImplementation(async (_rc, id) => {
+    const squad = [athlete(id, 'Old Player ' + id)];
+    rosterObservedAt.set(squad, start - 240_000);
+    return squad;
+  });
+  await competitionPlayerIndex(rc, initial.source);
+  vi.setSystemTime(start + 61_000);
+  publisher.store.getSquad.mockImplementation(async (_rc, id) => [athlete(id, 'New Signing ' + id)]);
+  const verified = vi.fn();
+  await loadPlayerBySlug(rc, 'scorearc-index-publication-probe', publisher.source, undefined, undefined, verified);
+  expect(verified).toHaveBeenCalledExactlyOnceWith(2);
+  expect(publisher.store.getSquad).toHaveBeenCalledTimes(2);
+  await loadPlayerBySlug(rc, 'new-signing-1', visitor.source);
+  expect(visitor.store.getSquad).not.toHaveBeenCalled();
+  expect(visitor.store.getPlayer).toHaveBeenCalledWith(rc, '1', '1', undefined);
+});
+
+it('bounds a second early expiry to one roster pass and never advertises a memory-only repair', async () => {
+  const initial = espn(), repair = espn(), probe = espn();
+  const start = Date.now();
+  // Two clubs were originally verified four and three minutes before the
+  // repaired aggregate, so their true deadlines are one minute apart.
+  const rosters = (oldest: number, second: number) => async (_rc: typeof rc, id: string) => {
+    const squad = [athlete(id, 'Player ' + id)];
+    rosterObservedAt.set(squad, id === '1' ? oldest : second);
+    return squad;
+  };
+  initial.store.getSquad.mockImplementation(rosters(start - 240_000, start - 180_000));
+  await competitionPlayerIndex(rc, initial.source);
+  vi.setSystemTime(start + 61_000);
+  repair.store.getSquad.mockImplementation(rosters(Date.now(), start - 180_000));
+  await competitionPlayerIndex(rc, repair.source);
+  vi.setSystemTime(start + 121_000);
+  const verified = vi.fn();
+  await expect(loadPlayerBySlug(rc, 'unknown', probe.source, undefined, undefined, verified)).resolves.toBeNull();
+  expect(verified).not.toHaveBeenCalled();
+  expect(probe.store.getSquad).toHaveBeenCalledTimes(2);
+  expect(dataCache.size).toBe(2);
+});
+
+it('reports index cache work and original evidence age with bounded fields and request correlation', async () => {
+  const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+  const site = espn();
+  const start = Date.now();
+  try {
+    vi.stubEnv('SCOREARC_HTTP_TELEMETRY', '1');
+    await withHealthContext({ requestId: 'request-a', operationId: 'operation-b' }, async () => {
+      await competitionPlayerIndex(rc, site.source);
+      vi.setSystemTime(start + 120_000);
+      await competitionPlayerIndex(rc, site.source);
+      vi.setSystemTime(start + 301_000);
+      site.store.getSquad.mockRejectedValue(new Error('private upstream detail'));
+      await expect(loadPlayerBySlug(rc, 'unknown', site.source)).rejects.toThrow();
+    });
+    const events = log.mock.calls.map(([line]) => JSON.parse(line)).filter(row => row.event === 'scorearc_player_index');
+    expect(events.map(({ cache, outcome, ageMs }) => [cache, outcome, ageMs])).toEqual([
+      ['blocking', 'complete', 0], ['warm', 'complete', 120_000], ['refreshing', 'complete', 301_000], ['confirmation', 'partial', undefined],
+    ]);
+    for (const row of events) expect(row).toMatchObject({ service: 'frontend', competition: 'premier-league',
+      season: '2026-27', requestId: 'request-a', operationId: 'operation-b', durationMs: expect.any(Number) });
+    expect(JSON.stringify(events)).not.toMatch(/upstream detail|unknown|Alex/);
+    vi.stubEnv('SCOREARC_HTTP_TELEMETRY', '0');
+    vi.stubEnv('SCOREARC_DATA_SOURCE', 'espn');
+    log.mockClear();
+    await competitionPlayerIndex(rc, site.source);
+    expect(log).not.toHaveBeenCalled();
+  } finally { log.mockRestore(); vi.unstubAllEnvs(); }
 });
 
 it('coalesces a cold fill and lets an optional caller leave without cancelling the profile', async () => {

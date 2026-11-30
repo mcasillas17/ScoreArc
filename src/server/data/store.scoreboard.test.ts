@@ -103,17 +103,20 @@ describe('shared scoreboard windows', () => {
     expect(await store.getFixtures(mx, '20260901-20260930')).toHaveLength(1);
   });
 
-  it('repairs upcoming reads without summaries and caches each limit separately', async () => {
+  it('slices one sorted upcoming window for all limits and refreshes it after a minute', async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date('2026-09-15T12:00Z'));
     const scheduled = [event('first', '2026-09-16T03:00Z'), event('second', '2026-09-18T03:00Z')];
     for (const e of scheduled) e.status.type = { ...e.status.type, state: 'pre', completed: false };
     const p = provider(scheduled); const store = createDataStore({ ...p, cache: new TtlCache() });
     expect((await store.getUpcoming(mx, 1)).map(m => m.id)).toEqual(['first']);
-    expect((await store.getUpcoming(mx, 2)).map(m => m.id)).toEqual(['first', 'second']);
     const n = p.urls.length;
+    expect((await store.getUpcoming(mx, 2)).map(m => m.id)).toEqual(['first', 'second']);
     await store.getUpcoming(mx, 1);
     expect(p.urls).toHaveLength(n);
     expect(p.urls.every(u => !u.includes('/summary'))).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_001);
+    expect((await store.getUpcoming(mx, 2)).map(m => m.id)).toEqual(['first', 'second']);
+    expect(p.urls).toHaveLength(n * 2);
   });
 
   it('preserves historical bracket rounds and provider IDs', async () => {
@@ -128,6 +131,23 @@ describe('shared scoreboard windows', () => {
     expect(rounds.find(r => r.slug === 'final')!.matches[0].id).toBe('633850');
     expect(rounds.reduce((n, r) => n + r.matches.length, 0)).toBe(16);
     expect(urls).toHaveLength(1);
+  });
+
+  it('gives a completed bracket a bounded origin lifetime after the correction window', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2022-12-22T12:00Z'));
+    const wc = resolveSeason('world-cup', '2022')!;
+    const scope = { ...wc, season: { ...wc.season, publication: 'live' as const, concluded: true } };
+    const fetchJson = vi.fn(async () => bracket);
+    const store = createDataStore({ cache: new TtlCache(), fetchJson });
+    const rounds = await store.getBracket(scope);
+    const calls = fetchJson.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(121_000);
+    expect(await store.getBracket(scope)).toEqual(rounds);
+    expect(fetchJson).toHaveBeenCalledTimes(calls);
+    await vi.advanceTimersByTimeAsync(180_000);
+    await store.getBracket(scope);
+    expect(fetchJson).toHaveBeenCalledTimes(calls * 2);
   });
 
   it('preserves historical bracket leaf order when provider IDs run backwards', async () => {

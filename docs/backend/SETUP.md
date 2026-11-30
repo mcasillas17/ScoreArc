@@ -281,7 +281,7 @@ one account, one API token and one S3 endpoint — only the bucket name differs.
 
 | Bucket | Env var | Access | Holds |
 |---|---|---|---|
-| `scorearc-assets` | `R2_BUCKET` | **public**, via `cdn.scorearc.futbol` | mirrored team crests, national flags, competition emblems |
+| `scorearc-assets` | `R2_BUCKET` | **public**, via `cdn.scorearc.futbol` | mirrored club and national-team crests |
 | `scorearc-espn-historic` | `R2_RAW_BUCKET` | **private** — no public access, no custom domain | raw ESPN JSON payloads (play streams) archived for reprocessing |
 
 Env var names describe the **role**; the values name the **resource**. Never
@@ -326,6 +326,14 @@ for non-production traffic".
 The ingester writes extensionless objects at `teams/{id}` and returns URLs such as
 `https://cdn.scorearc.futbol/teams/{id}`. The validated upstream content type
 remains object metadata; callers must not infer format from a suffix.
+
+#### Cache the public team artwork at the edge
+
+The public objects carry a one-year immutable browser policy. Cloudflare can still report `DYNAMIC` on the extensionless URLs. The website also serves small copies through its own image optimizer. For clients of the Go API, the [public team crest Cache Rule](../../infra/cdn/team-crests-cache-rule.json) makes ordinary public crest requests eligible at the Cloudflare edge, honors origin freshness and excludes HTTP errors from storage.
+
+The rule belongs in the zone’s existing `http_request_cache_settings` entry point. Inspect the existing rule order, then add this one rule using the dashboard or the Rulesets API with zone Cache Rules edit access. If a rule with the supplied ref already exists, update that rule by ID. Preserve other rules and verify the final effective policy with Cloudflare Trace. This step is independent of Vercel deployment. [Cloudflare rule update API](https://developers.cloudflare.com/ruleset-engine/rulesets-api/update-rule/) · [Cache settings](https://developers.cloudflare.com/cache/how-to/cache-rules/settings/)
+
+After applying, request a published crest twice with ordinary GETs at one point of presence and check `CF-Cache-Status`, `Age`, content type and ETag. Repeat from another region. A browser may reuse the file without contacting the edge. A replacement artwork needs a new URL to invalidate immutable browser copies.
 
 ### 6.4 The historic bucket stays private
 

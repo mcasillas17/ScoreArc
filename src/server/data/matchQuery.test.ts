@@ -19,6 +19,8 @@ describe('parseMatchQuery', () => {
   });
 
   it('accepts a valid range', () => {
+    expect(ok('range=now').range).toBe('now');
+    expect(err('range=now&detail=summary')).toMatch(String(MAX_SUMMARY_DAYS));
     expect(ok('range=20260801-20260831').range).toBe('20260801-20260831');
   });
 

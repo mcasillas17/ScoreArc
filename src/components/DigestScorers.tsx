@@ -1,5 +1,6 @@
 'use client';
 
+import { imageThumbnail } from '@/lib/imageThumbnail';
 import { useState } from 'react';
 import Link from 'next/link';
 import type { StatLeader } from '@/server/data/types';
@@ -70,7 +71,7 @@ export default function DigestScorers({ boards }: { boards: ScorerBoard[] }) {
           <span className="dg-rk">{l.rank}</span>
           {l.teamCrestUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img className="dg-crest" src={l.teamCrestUrl} alt="" title={l.teamName} loading="lazy" referrerPolicy="no-referrer" />
+            <img className="dg-crest" src={imageThumbnail(l.teamCrestUrl, 96)} alt="" title={l.teamName} loading="lazy" referrerPolicy="no-referrer" />
           ) : (
             <span className="dg-crest dg-crest--blank" aria-hidden />
           )}

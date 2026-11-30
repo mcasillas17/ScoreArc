@@ -188,7 +188,7 @@ describe('reader identity navigation across requests', () => {
     const detail = await cold.make().getMatchSummary(worldCup, game.eventId, game.homeTeamId!, game.awayTeamId!);
     expect(detail.lineups).toMatchObject({ home: { teamId: '202' }, away: { teamId: '478' } });
     const received: string[][] = [];
-    const espn = fallback({ getMatchSummary: async (_rc, ...ids) => { received.push(ids); return fallbackSummary; } });
+    const espn = fallback({ getMatchSummary: async (_rc, id, home, away) => { received.push([id, home, away]); return fallbackSummary; } });
     const rollback = scenario('player');
     await rollback.make(espn, 'espn').getMatchSummary(worldCup, game.eventId, game.homeTeamId!, game.awayTeamId!);
     expect(received).toEqual([['401877007', '202', '478']]);

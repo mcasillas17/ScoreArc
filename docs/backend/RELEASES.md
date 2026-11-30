@@ -759,6 +759,17 @@ the exact-SHA revalidation step, `production-release.mjs promote-vercel`:
    `www.scorearc.futbol` project/deployment mapping. Propagation confirmation
    gets three attempts with five-second waits, still under the overall deadline.
 
+The frontend release also warms the current World Cup and Premier League player
+directories. Before the promotion gate, the runner validates the staged deployment's
+identity, then sends one ordinary player API GET per edition to its immutable host.
+The probe requests a missing player. A 404 with `no-store` and a verified roster
+count of 48 or 20 respectively confirms coverage. Requests run in series with a
+45-second deadline each. The site receives no deployment credentials. After step
+4, the runner retries only unverified editions on the confirmed production domain.
+Incomplete provider data or deployment protection produces a warning. Normal
+player lookups can populate the same cache. Update the expected entrant count
+when the competition format changes.
+
 The project endpoint returns `lastAliasRequest: null` without
 `rollbackInfo=true`, even after a successful promotion. Always retain this
 query parameter alongside `teamId`; a null value from the default project read

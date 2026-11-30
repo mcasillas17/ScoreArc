@@ -26,8 +26,8 @@ export const GET = observeApiRoute('match-summary', async (req: Request, { param
     if (!REFERENCE.test(id) || !SIDE.test(home) || !SIDE.test(away)) return apiError('INVALID_REQUEST', 400);
     const linked = await loadMatchSummaryWithSlugs(rc, id, home, away, undefined, req.signal);
     return Response.json(linked, { headers: { 'Cache-Control': apiCacheControl(rc, 'live') } });
-  } catch {
-    await trackAPIRequestFailure('match-summary', 502, comp, season);
+  } catch (error) {
+    if (!req.signal.aborted || error !== req.signal.reason) await trackAPIRequestFailure('match-summary', 502, comp, season);
     return apiError('UPSTREAM_UNAVAILABLE', 502);
   }
 });

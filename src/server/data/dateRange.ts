@@ -50,9 +50,9 @@ export function monthRange(d: Date): string {
  * fixtures and displaying none.
  */
 export function nowWindowRange(now: Date, backDays = 7, forwardDays = 14): string {
-  const from = new Date(now.getFullYear(), now.getMonth(), now.getDate() - backDays);
-  const to = new Date(now.getFullYear(), now.getMonth(), now.getDate() + forwardDays);
-  return `${fmt(from)}-${fmt(to)}`;
+  // The provider filters these dates in UTC. Only the displayed day labels are local.
+  const dateAt = (offset: number) => new Date(now.getTime() + offset * 86_400_000).toISOString().slice(0, 10).replaceAll('-', '');
+  return `${dateAt(-backDays)}-${dateAt(forwardDays)}`;
 }
 
 /**

@@ -1,6 +1,6 @@
 'use client';
 
-import { espnThumbnail } from '@/lib/espnThumbnail';
+import { imageThumbnail } from '@/lib/imageThumbnail';
 import Link from 'next/link';
 import type { LiveEntry } from '@/server/data/liveFeed';
 import { trackEvent } from '@/lib/telemetry/client';
@@ -15,7 +15,7 @@ import { toMatchDetailInput } from './upcomingWindow';
 function Crest({ url, name }: { url: string | null; name: string }) {
   if (!url) return <span className="dg-crest dg-crest--blank" aria-hidden />;
   // eslint-disable-next-line @next/next/no-img-element
-  return <img className="dg-crest" src={espnThumbnail(url, 96)} alt="" title={name} loading="lazy" referrerPolicy="no-referrer" />;
+  return <img className="dg-crest" src={imageThumbnail(url, 96)} alt="" title={name} loading="lazy" referrerPolicy="no-referrer" />;
 }
 
 function Card({ entry, lead = false }: { entry: LiveEntry; lead?: boolean }) {

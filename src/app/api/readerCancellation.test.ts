@@ -73,3 +73,24 @@ describe.each(routes)('$name reader request cancellation', route => {
     expect(trackAPIRequestFailure).not.toHaveBeenCalled();
   });
 });
+
+it('aborts the direct ESPN summary when the reader closes the match dialog', async () => {
+  const { GET } = await import('./[comp]/[season]/match/[id]/route');
+  let dispatched!: () => void;
+  const started = new Promise<void>(resolve => { dispatched = resolve; });
+  let wireSignal: AbortSignal | undefined;
+  selected.store = createDataStore({ cache: new TtlCache(), fetchJson: async (_url, options) => {
+    wireSignal = options?.signal;
+    dispatched();
+    if (!wireSignal) throw new Error('missing wire signal');
+    return new Promise((_resolve, reject) => wireSignal!.addEventListener('abort', () => reject(wireSignal!.reason), { once: true }));
+  } });
+  const controller = new AbortController();
+  const response = GET(new Request('http://localhost/api/summary?home=205&away=627', { signal: controller.signal }),
+    { params: Promise.resolve({ ...params, id: '760487' }) });
+  await started;
+  controller.abort(new Error('dialog closed'));
+  expect((await response).status).toBe(502);
+  expect(wireSignal?.reason).toBe(controller.signal.reason);
+  expect(trackAPIRequestFailure).not.toHaveBeenCalled();
+});

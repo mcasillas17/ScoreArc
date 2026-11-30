@@ -4,12 +4,15 @@ import { resolveResource } from '@/server/data/editionResources';
 import { trackAPIRequestFailure } from '@/lib/telemetry/server';
 
 export type ApiErrorCode = 'INVALID_REQUEST' | 'NOT_FOUND' | 'UPSTREAM_UNAVAILABLE';
-export type CacheTier = 'live' | 'standard';
+export type CacheTier = 'now' | 'live' | 'standard' | 'settled';
 
 export function apiCacheControl(rc: CompetitionSeason, tier: CacheTier): string {
+  // The rolling scoreboard can already be ten seconds old in the store.
+  if (tier === 'now') return 'public, max-age=0, s-maxage=5, must-revalidate';
   if (rc.season.publication === 'archive') {
     return 'public, max-age=0, s-maxage=3600, stale-while-revalidate=86400';
   }
+  if (tier === 'settled') return 'public, max-age=60, s-maxage=3600, must-revalidate';
   if (tier === 'live') {
     return 'public, max-age=0, s-maxage=10, stale-while-revalidate=30';
   }
@@ -29,7 +32,7 @@ export function seasonRoute<T>(
   endpoint: Parameters<typeof trackAPIRequestFailure>[0],
   resource: EditionResource | EditionResource[],
   load: (rc: CompetitionSeason, signal: AbortSignal) => Promise<T>,
-  tier: CacheTier = 'standard',
+  tier: CacheTier | ((rc: CompetitionSeason, value: T) => CacheTier) = 'standard',
 ) {
   return observeApiRoute(endpoint, async (req: Request, { params }: { params: Promise<{ comp: string; season: string }> }) => {
     const { comp, season } = await params;
@@ -38,7 +41,9 @@ export function seasonRoute<T>(
       return apiError('NOT_FOUND', 404);
     }
     try {
-      return Response.json(await load(rc, req.signal), { headers: { 'Cache-Control': apiCacheControl(rc, tier) } });
+      const value = await load(rc, req.signal);
+      const policy = typeof tier === 'function' ? tier(rc, value) : tier;
+      return Response.json(value, { headers: { 'Cache-Control': apiCacheControl(rc, policy) } });
     } catch (error) {
       // A reader leaving mid-read is not an upstream failure.
       if (!req.signal.aborted || error !== req.signal.reason) await trackAPIRequestFailure(endpoint, 502, comp, season);

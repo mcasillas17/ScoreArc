@@ -248,6 +248,14 @@ jobs:
             --meta "scorearcCommitSha=$GITHUB_SHA" \
             --meta "scorearcRunId=$GITHUB_RUN_ID" \
             --meta "scorearcRunAttempt=$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/production-url.txt"
+      - name: Prepublish player identities on the staged frontend
+        id: warm_indexes
+        if: steps.stage.outcome == 'success'
+        env:
+          VERCEL_TOKEN: ${{ matrix.service == 'frontend' && secrets.VERCEL_TOKEN || '' }}
+          VERCEL_ORG_ID: ${{ matrix.service == 'frontend' && vars.VERCEL_ORG_ID || '' }}
+          VERCEL_PROJECT_ID: ${{ matrix.service == 'frontend' && vars.VERCEL_PROJECT_ID || '' }}
+        run: node scripts/production-release.mjs warm-player-indexes
       - name: Revalidate before production promotion
         id: promote_gate
         if: steps.stage.outcome == 'success'
@@ -261,6 +269,7 @@ jobs:
         id: promote
         if: steps.promote_gate.outputs.current == 'true'
         env:
+          VERIFIED_PLAYER_INDEXES: ${{ steps.warm_indexes.outputs.verified }}
           VERCEL_TOKEN: ${{ matrix.service == 'frontend' && secrets.VERCEL_TOKEN || '' }}
           VERCEL_ORG_ID: ${{ matrix.service == 'frontend' && vars.VERCEL_ORG_ID || '' }}
           VERCEL_PROJECT_ID: ${{ matrix.service == 'frontend' && vars.VERCEL_PROJECT_ID || '' }}

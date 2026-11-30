@@ -428,7 +428,7 @@ describe('workflow wiring', () => {
     const sequence = [
       'production-release.mjs prepare', 'name: Require deployment credentials',
       'production-release.mjs begin', 'id: precheck', 'id: fly',
-      'id: stage', 'id: promote_gate', 'id: promote\n', 'production-release.mjs finish',
+      'id: stage', 'id: warm_indexes', 'id: promote_gate', 'id: promote\n', 'production-release.mjs finish',
     ].map(indexOf);
     expect(sequence.every(index => index >= 0)).toBe(true);
     expect(sequence).toEqual([...sequence].sort((a, b) => a - b));
@@ -436,8 +436,11 @@ describe('workflow wiring', () => {
     expect(steps[indexOf('id: stage')]).toContain('steps.precheck.outputs.current');
     expect(steps[indexOf('id: promote_gate')]).toContain("steps.stage.outcome == 'success'");
     expect(steps[indexOf('id: promote_gate')]).toContain('production-release.mjs assert');
+    expect(steps[indexOf('id: warm_indexes')]).toContain("steps.stage.outcome == 'success'");
+    expect(steps[indexOf('id: warm_indexes')]).toContain('production-release.mjs warm-player-indexes');
     expect(steps[indexOf('id: promote\n')]).toContain('steps.promote_gate.outputs.current');
     expect(steps[indexOf('id: promote\n')]).toContain('production-release.mjs promote-vercel');
+    expect(steps[indexOf('id: promote\n')]).toContain('steps.warm_indexes.outputs.verified');
     expect(production).not.toContain('vercel promote ');
     expect(steps[indexOf('production-release.mjs finish')]).toContain("always() && steps.begin.outputs.id != ''");
   });
