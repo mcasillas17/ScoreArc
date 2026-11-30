@@ -9,6 +9,11 @@ export class EspnEditionError extends Error {
   }
 }
 
+/** An edition entrant's season-qualified roster may never have been published. */
+export function missingArchiveRoster(rc: CompetitionSeason, error: unknown): boolean {
+  return rc.season.publication === 'archive' && error instanceof Error && 'status' in error && error.status === 404;
+}
+
 export const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 

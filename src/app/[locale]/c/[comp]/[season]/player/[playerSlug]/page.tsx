@@ -93,7 +93,7 @@ export default async function PlayerPage({ params }: Params) {
           return to; the club is this page's natural "up". */}
       {player.team && clubHref && (
         <p className="tsp-back">
-          <Link href={clubHref}>{t('player.backToTeam', player.team.name)}</Link>
+          <Link href={clubHref} prefetch={false}>{t('player.backToTeam', player.team.name)}</Link>
         </p>
       )}
 

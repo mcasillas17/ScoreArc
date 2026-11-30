@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { resolveResource } from './editionResources';
 import { currentScopes } from '../../../scripts/match-freshness-watchdog.mjs';
 import {
   COMPETITIONS,
@@ -16,6 +17,12 @@ describe('competition registry', () => {
     expect([allDefinitions.length, new Set(allDefinitions.map(c => c.espnSlug)).size]).toEqual([57, 57]);
     expect(ongoingCompetitions().map(c => c.id)).toEqual(['leagues-cup', 'nations-league', 'uefa-nations-league', 'premier-league', 'laliga', 'serie-a', 'bundesliga', 'ligue-1', 'super-league-greece', 'mls', 'liga-mx', 'wsl', 'nwsl', 'liga-mx-femenil']);
     expect(listCompetitions().map(c => c.id)).toEqual(['world-cup', 'leagues-cup', 'nations-league', 'uefa-nations-league', 'premier-league', 'laliga', 'serie-a', 'bundesliga', 'ligue-1', 'super-league-greece', 'mls', 'liga-mx', 'wsl', 'nwsl', 'liga-mx-femenil']);
+  });
+  it('keeps 1998 matches and standings available without publishing squad or player routes', () => {
+    expect(resolveResource('world-cup', '1998', 'players')).toBeUndefined();
+    expect(resolveResource('world-cup', '1998', 'squad')).toBeUndefined();
+    expect(resolveResource('world-cup', '1998', 'scores', 'standings', 'teams', 'summary')).toBeDefined();
+    expect(resolveResource('world-cup', '2006', 'squad', 'players')).toBeDefined();
   });
   it('preserves the public season, landing link and monitored-scope baseline', () => {
     const baseline: [string, string, string[]][] = [

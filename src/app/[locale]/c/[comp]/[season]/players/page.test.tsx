@@ -13,6 +13,15 @@ function index(totalTeams: number, teamsWithRoster: number) {
     directory: { totalTeams, teamsWithRoster, players: teamsWithRoster ? [{ name: 'Alí Ávila', slug: 'ali-avila', teamName: 'Mexico', teamAbbr: 'MEX', teamId: 'nat-mex', crestUrl: null }] : [] } });
 }
 describe('player directory page', () => {
+  it('keeps the published archive directory explanation when an edition has no verified squads', async () => {
+    const archive = { ...params, locale: 'es', season: '1998' };
+    const html = renderToStaticMarkup(await Page({ params: archive }));
+    expect(html).toContain('No hay plantillas históricas');
+    expect(html).toContain('/es/c/world-cup/2026/players');
+    expect((await generateMetadata({ params: archive })).description).toContain('1998');
+    expect(competitionPlayerIndex).not.toHaveBeenCalled();
+  });
+
   it('does not advertise a current directory for an archive-only competition', async () => {
     const scope = registry.resolveSeason('world-cup', '2018')!;
     vi.spyOn(registry, 'resolveSeason').mockReturnValue({ ...scope, competition: { ...scope.competition, currentSeasonId: '2018', seasons: { '2018': scope.season } } });

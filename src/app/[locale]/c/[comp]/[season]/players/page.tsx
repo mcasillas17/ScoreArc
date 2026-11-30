@@ -4,8 +4,7 @@ import { notFound } from 'next/navigation';
 import { isLocale } from '@/i18n/config';
 import { getTranslator } from '@/i18n/translate';
 import { ogUrl, shareMetadata } from '@/lib/ogUrl';
-import { resolveResource } from '@/server/data/editionResources';
-import { supportsResource } from '@/server/data/competitions';
+import { resolveSeason, supportsResource } from '@/server/data/competitions';
 import { competitionPlayerIndex } from '@/server/data/playerIndex';
 import PlayerSearch from '@/components/PlayerSearch';
 import SiteFooter from '@/components/SiteFooter';
@@ -14,11 +13,19 @@ export const dynamic = 'force-dynamic';
 type RouteParams = { locale: string; comp: string; season: string };
 interface Params { params: RouteParams | Promise<RouteParams> }
 
+function resolveDirectory(comp: string, season: string) {
+  const rc = resolveSeason(comp, season);
+  if (!rc) return;
+  if (supportsResource(rc.season, 'players')) return rc;
+  // Keep a previously published directory's coverage notice at its original URL.
+  if (rc.season.publication === 'archive' && rc.season.archiveRosters === false) return rc;
+}
+
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { locale, comp, season } = await params;
   if (!isLocale(locale)) notFound();
   const t = getTranslator(locale, comp);
-  const rc = resolveResource(comp, season, 'players');
+  const rc = resolveDirectory(comp, season);
   if (!rc) return { title: t('nav.players') };
   const edition = `${rc.competition.shortName} ${rc.season.label}`;
   const pathname = `/c/${rc.competition.id}/${rc.season.id}/players`;
@@ -37,7 +44,7 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 export default async function PlayersPage({ params }: Params) {
   const { locale, comp, season } = await params;
   if (!isLocale(locale)) notFound();
-  const rc = resolveResource(comp, season, 'players');
+  const rc = resolveDirectory(comp, season);
   if (!rc) notFound();
   const t = getTranslator(locale, comp);
   const unavailableArchive = !rc.season.archiveRosters && (rc.season.publication === 'archive' || rc.season.id !== rc.competition.currentSeasonId);
