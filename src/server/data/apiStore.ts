@@ -278,25 +278,26 @@ export function createReaderDataStore(deps: ReaderDataDependencies): DataStore {
     async getSquad(rc, teamId) {
       const canonical = await canonicalTeam(rc, teamId);
       const { body, evidence, save } = await request(`${readerScopePath(rc)}/teams/${encodeURIComponent(canonical)}/squad`, undefined, decodeReaderSquad,
-        { identity: 'team-season', squad: 'team-season', seasonStats: 'team-season' }, ['squad'], 15_000, { archiveRosters: rc.season.archiveRosters });
+        { identity: 'team-season', squad: 'team-season', seasonStats: 'team-season' }, ['squad'], 15_000, { archiveRosters: rc.season.publication === 'archive' });
       collectionEvidence(evidence, 'squad', body.length); unique(body.map(row => row.id));
       for (const player of body) checkStatsObservation(player.statsObservedAt);
       save();
       return body;
     },
     async getPlayer(rc, athleteId, rosterTeamId) {
+      const archive = rc.season.publication === 'archive';
       const identity = (await identities.lookup(rc, 'player', 'espn', [athleteId], 'addressed')).get(athleteId)!;
       let loaded;
       try { loaded = await request(`${readerScopePath(rc)}/players/${encodeURIComponent(identity.canonicalId)}`, undefined, decodeReaderPlayer,
         { identity: 'player', seasonStats: 'player-season', career: 'player', gameLog: 'player-season', participation: 'selection',
-          ...(rc.season.archiveRosters && { squad: 'team-season' as const }) },
-        rc.season.archiveRosters ? ['squad'] : [], 15_000, { archiveRosters: rc.season.archiveRosters }); }
+          ...(archive && { squad: 'team-season' as const }) },
+        archive ? ['squad'] : [], 15_000, { archiveRosters: archive }); }
       catch (error) { if (error instanceof ReaderFailure && error.status === 404) return null; throw error; }
       const { body, evidence } = loaded;
       if (body.id !== identity.canonicalId) throw new ReaderFailure('identity', false);
       checkStatsObservation(body.totalsObservedAt);
       const stats = Object.fromEntries(body.totals.map(row => [row.name, row.value]));
-      if (rc.season.archiveRosters) {
+      if (archive) {
         if (evidence.resources.squad?.availability !== 'complete') throw new ReaderFailure('metadata');
         if (!body.team) throw new ReaderFailure('scope');
         const team = mappedTeam(await identities.teams(rc, [body.team.id]), body.team);
