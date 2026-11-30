@@ -366,3 +366,26 @@ Two local production builds replayed identical recorded ESPN responses with 60 m
 | Davor Vugrinec, 2002, fresh worker after a prior visit, HTML first byte | 142 ms (200) | 70 ms (200) | 3 → 1 |
 
 The daily ESPN archive index lets repeated visits reuse verified squad identities and known roster gaps across workers. A cold supported edition still needs all 32 rosters. The remaining call on a fresh worker checks edition membership. A separate browser run on the old build also prefetched England's team page from Beckham's profile and triggered team details and two schedule requests. Both links now fetch the team page on selection. These local measurements establish the work removed. A new production sample after release is needed to measure the change in user paint times.
+
+### Current player profiles and first visible content, November 30
+
+**Production after the archive fix.** Vercel Speed Insights recorded 26 desktop player visits in each of two one-hour windows around PR #344. On November 30 UTC, the before window was 06:49–07:49 and the after window was 07:50–08:50. The URLs and users varied. Median first contentful paint (FCP) moved from 1,436 to 1,452 ms, p75 from 1,843 to 1,942 ms and p95 from 3,196 to 2,766 ms. Browser p75 time to first byte moved from 1,132 to 1,066 ms. Neither window supplied mobile or largest-contentful-paint observations. These samples show a faster slow tail but do not establish a general speedup.
+
+Excluding marked synthetic checks, player-page functions returned 14 HTTP 500s in 199 invocations before the release and zero in 243 after. We also revisited all 27 previously failing URLs in production. Each missing page and its API returned 404. The Beckham (2006) and Vugrinec (2002) pages and APIs all returned 200 with the expected player and national team.
+
+One Ochoa visit took 2,766 ms to first paint, including 2,235 ms before the browser received a byte. Its matching ESPN control operation took 559 ms. A cold 2026 World Cup slug lookup checks 48 squads to handle name collisions. Enrichment also checks the player's own roster. The old page held back an already verified name, team and season totals until the match log and career finished. The revised page can send that header earlier. A second change lets a fresh worker reuse the verified entrants until their original 60-second expiry.
+
+**Matched local benchmark.** Two production builds used identical ESPN responses with 60 ms per physical upstream call. The baseline was `176dc27`. Each cell is the median of three independent runs. Chrome used a fresh 390 × 844 context. It measured both first paint and the player name's render time. They matched on these pages. Remote images and speculative requests were excluded from both builds. Empty caches started a new server. A warm repeat reused the same server. Expiry restarted the server after aging both persistent timestamps and the cache by six minutes. The fresh-worker case restarted after an API visit with the cache still valid.
+
+| Player and cache state | Name painted before → after | HTML first byte before → after | API first byte before → after | Physical ESPN calls before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Ochoa, empty | 1,400 → 1,200 ms | 1,338 → 1,134 ms | 1,313 → 1,389 ms | 59 → 59 |
+| Ochoa, warm repeat | 100 → 96 ms | 22 → 21 ms | 9 → 10 ms | 0 → 0 |
+| Ochoa, expired | 580 → 288 ms | 496 → 235 ms | 465 → 455 ms | 59 → 59 |
+| Ochoa, fresh worker after API visit | 288 → 176 ms | 209 → 108 ms | — | 1 → 0 |
+| Haaland, empty | 796 → 692 ms | 721 → 609 ms | 737 → 757 ms | 30 → 30 |
+| Haaland, warm repeat | 96 → 68 ms | 18 → 18 ms | 5 → 6 ms | 0 → 0 |
+| Haaland, expired | 412 → 288 ms | 353 → 232 ms | 343 → 341 ms | 30 → 30 |
+| Haaland, fresh worker after API visit | 328 → 172 ms | 242 → 110 ms | — | 1 → 0 |
+
+The counts include background refreshes. A fresh worker with valid shared data eliminated its remaining standings call. Completely cold editions still needed all 48 World Cup or 20 Premier League squads. Cold API responses took 76 ms and 20 ms longer in these runs. Both builds returned identical complete JSON and rendered the same profile text, including one match and nine career rows for Ochoa and five matches and seven career rows for Haaland. English and Spanish visitors with JavaScript disabled could open complete server-rendered history. The new browser measurements describe the proposed change in a controlled replay. Its production effect requires field measurements after release.

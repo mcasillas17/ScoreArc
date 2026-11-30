@@ -1,4 +1,4 @@
-import { cache } from 'react';
+import { cache, Suspense } from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
@@ -8,7 +8,7 @@ import { ogUrl, shareMetadata } from '@/lib/ogUrl';
 import { resolveResource } from '@/server/data/editionResources';
 import { supportsResource } from '@/server/data/competitions';
 import { loadPlayerBySlug } from '@/server/data/playerIndex';
-import type { PlayerProfile } from '@/server/data/types';
+import type { PlayerOverview, PlayerProfile } from '@/server/data/types';
 import PlayerHeader from '@/components/PlayerHeader';
 import PlayerGameLog from '@/components/PlayerGameLog';
 import TeamBadge from '@/components/TeamBadge';
@@ -28,10 +28,16 @@ interface Params {
  * provider's athlete number. A slug the index does not know is a 404 without
  * an upstream athlete request.
  */
-const loadPlayer = cache(async (comp: string, season: string, slug: string) => {
+const loadPlayer = cache((comp: string, season: string, slug: string) => {
   const rc = resolveResource(comp, season, 'players');
   if (!rc) return null;
-  return loadPlayerBySlug(rc, slug);
+  const overview = Promise.withResolvers<PlayerOverview>();
+  const full = loadPlayerBySlug(rc, slug, undefined, undefined, overview.resolve);
+  const first = Promise.race([
+    full.then(player => ({ player, history: player })),
+    overview.promise.then(player => ({ player, history: null })),
+  ]);
+  return { rc, full, first };
 });
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
@@ -39,15 +45,12 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   if (!isLocale(resolvedParams.locale)) notFound();
   const locale = resolvedParams.locale;
   const t = getTranslator(locale, resolvedParams.comp);
-  const rc = resolveResource(resolvedParams.comp, resolvedParams.season, 'players');
-  if (!rc) return { title: t('player.metaFallbackTitle') };
-  let player: PlayerProfile | null = null;
-  try {
-    player = await loadPlayer(resolvedParams.comp, resolvedParams.season, resolvedParams.playerSlug);
-  } catch {
-    return { title: t('player.metaFallbackTitle') };
-  }
-  if (!player) return { title: t('player.metaFallbackTitle') };
+  const load = loadPlayer(resolvedParams.comp, resolvedParams.season, resolvedParams.playerSlug);
+  if (!load) return { title: t('player.metaFallbackTitle') };
+  const { rc } = load;
+  const first = await load.first.catch(() => null);
+  if (!first?.player) return { title: t('player.metaFallbackTitle') };
+  const { player } = first;
   const edition = `${rc.competition.shortName} ${rc.season.label}`;
   const pathname = `/c/${rc.competition.id}/${rc.season.id}/player/${resolvedParams.playerSlug}`;
   const title = t('player.metaTitle', player.name, edition);
@@ -72,15 +75,21 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   };
 }
 
-export default async function PlayerPage({ params }: Params) {
+export default async function PlayerPage({ params, searchParams }: Params & {
+  searchParams?: Promise<{ history?: string | string[] }>;
+}) {
   const resolvedParams = await params;
   if (!isLocale(resolvedParams.locale)) notFound();
   const locale = resolvedParams.locale;
   const t = getTranslator(locale, resolvedParams.comp);
-  const rc = resolveResource(resolvedParams.comp, resolvedParams.season, 'players');
-  if (!rc) notFound();
-  const player = await loadPlayer(resolvedParams.comp, resolvedParams.season, resolvedParams.playerSlug);
+  const load = loadPlayer(resolvedParams.comp, resolvedParams.season, resolvedParams.playerSlug);
+  if (!load) notFound();
+  const { rc } = load;
+  const { player, history } = await load.first;
   if (!player) notFound();
+  // React reveals a streamed boundary with an inline script. The noscript
+  // link requests a single, complete HTML render.
+  const details = history ?? ((await searchParams)?.history === '1' ? await load.full : null);
 
   const teamBase = supportsResource(rc.season, 'teams') ? `/${locale}/c/${rc.competition.id}/${rc.season.id}/team` : undefined;
   const playerBase = `/${locale}/c/${rc.competition.id}/${rc.season.id}/player`;
@@ -99,7 +108,22 @@ export default async function PlayerPage({ params }: Params) {
 
       <PlayerHeader player={player} teamBase={teamBase} teamStyle={rc.competition.teamStyle} t={t} />
 
-      <section className="pl-section">
+      {details ? renderHistory(details) : (
+        <Suspense fallback={<div className="pl-section">
+          <p className="pl-none" role="status">{t('common.loading')}</p>
+          <noscript><a href="?history=1#player-history">{t('player.lastMatches')} · {t('player.career')}</a></noscript>
+        </div>}>
+          {load.full.then(profile => profile && renderHistory(profile))}
+        </Suspense>
+      )}
+
+      <SiteFooter />
+    </main>
+  );
+
+  function renderHistory(player: PlayerProfile) {
+    return <>
+      <section className="pl-section" id="player-history">
         {/* Our label, not the provider's: "Last 5 Matches" arrives in
             English regardless of locale. The count is the real row count. */}
         <h2 className="section-label">
@@ -138,8 +162,6 @@ export default async function PlayerPage({ params }: Params) {
           </ul>
         </section>
       )}
-
-      <SiteFooter />
-    </main>
-  );
+    </>;
+  }
 }

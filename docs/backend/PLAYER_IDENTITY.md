@@ -56,7 +56,9 @@ are not collisions; the slug is season-scoped.
 
 Ordinary ESPN reads share the identity rows for a verified set of edition entrants. The slug algorithm still runs with the caller’s team ordering and abbreviations, so the directory and profile resolve collisions consistently. Current profiles with complete enrichment have a separate 120-second cache. Sampled reader comparisons, selected-reader fallbacks and explicitly partial archive rosters retain their own lookup paths.
 
-The edition projection, full team rosters and current profiles use explicit versioned Next Data Cache keys across HTML and API builds. Bump the corresponding key version when changing a persisted shape, its validation or the meaning of its fields. The [response-time inventory](../RESPONSE_TIMES.md#player-profile-follow-up-november-29) contains the restart and stale-index checks.
+Ordinary ESPN reads can also reuse the ordered edition entrant list across workers until its original 60-second deadline. The page can send the verified player header and season totals while the same read finishes match and career history. Archive pages and source-selection attempts that can switch providers wait for the completed profile.
+
+The edition entrants, identity projection, full team rosters and current profiles use explicit versioned Next Data Cache keys across HTML and API builds. Bump the corresponding key version when changing a persisted shape, its validation or the meaning of its fields. The [response-time inventory](../RESPONSE_TIMES.md#player-profile-follow-up-november-29) contains the restart and stale-index checks.
 
 ## Stability
 

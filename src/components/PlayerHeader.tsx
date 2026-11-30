@@ -1,6 +1,6 @@
 /* eslint-disable @next/next/no-img-element */
 import Link from 'next/link';
-import type { PlayerProfile, PlayerSeasonTotal } from '@/server/data/types';
+import type { PlayerOverview, PlayerSeasonTotal } from '@/server/data/types';
 import type { Translator } from '@/i18n/translate';
 import { teamHref } from './teamHref';
 import TeamBadge from './TeamBadge';
@@ -42,7 +42,7 @@ export default function PlayerHeader({
   teamStyle,
   t,
 }: {
-  player: PlayerProfile;
+  player: PlayerOverview;
   teamBase?: string;
   teamStyle?: 'crest' | 'flag';
   t: Translator;

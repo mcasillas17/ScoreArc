@@ -473,6 +473,8 @@ export interface CareerStint {
   seasons: string; // e.g. "2025-CURRENT"
 }
 
+export type PlayerOverview = Omit<PlayerProfile, 'gameLog' | 'gameLogLabel' | 'career'>;
+
 export interface PlayerProfile {
   playerSlug?: string | null;
   readerResources?: ReaderResources;
