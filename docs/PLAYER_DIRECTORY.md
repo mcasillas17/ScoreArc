@@ -7,19 +7,24 @@ highlight that section. There is no site-wide roster fan-out.
 
 ## Coverage and identity
 
-Only the competition's configured current season offers search. Older season
-routes explain that historical roster discovery is unsupported and link to the
-current directory; their metadata carries the same limitation. Even for a
-concluded competition's configured current season, these are current rosters,
-not a historical record of every player who participated.
+The configured current season offers roster search. The 2002 men's World Cup also
+offers search across 688 published players on 30 of 32 teams. Other historical
+World Cup directories show a localized coverage notice and link to the current
+directory. Those links stay within the selected language.
+For a concluded competition's configured current season, current rosters can
+include players who joined after the competition ended.
 
-A direct player URL in an archived World Cup resolves against that edition's
-verified ESPN rosters. The profile uses the tournament team, shirt number and
-available roster totals. ESPN's athlete feed reports the player's current club
-and recent matches even when supplied a historical year. A slug missing from
-the available rosters can return 404, including for editions with little roster
-coverage. A roster-only profile has partial evidence for comparison whenever
-the edition also advertises a match log or career.
+A direct archived World Cup profile uses the player's verified tournament roster
+for team, shirt and available totals. The 1998 provider responses contain no
+players across all 32 entrants, so profile URLs return 404 without loading
+rosters. The 2002 archive lacks Senegal and China, and the 2006 archive lacks
+Mexico. Players on other verified rosters still resolve. A 404 on a player URL
+means the edition has no published profile for that slug. A missing team in the
+reader still makes the comparison inconclusive. Timeouts, upstream server errors
+and mismatched edition evidence remain failures when needed to resolve the slug.
+ESPN's athlete feed can supply a current club and recent matches even when given
+a historical year. A roster-only profile has partial comparison evidence when the
+edition also advertises a match log or career.
 
 Current player pages also use the requested roster for team, position, shirt and
 season totals. An athlete who plays for both club and country can therefore have
@@ -32,7 +37,7 @@ may display the provider’s badge without a link.
 The directory reports teams with a nonempty roster out of distinct listed teams.
 That count does not certify completeness. No listed teams, no roster data,
 partial roster coverage, no search matches and failed directory loads are distinct
-states. Default ESPN's existing roster method returns an empty array for both an
+states. For current editions, the default ESPN roster method returns an empty array for both an
 empty roster and an unavailable roster; the UI does not claim it can distinguish
 those. Required reader/fallback errors propagate and produce an explicit
 unavailable state, never an apparently successful empty list.

@@ -2,6 +2,7 @@ import { supportsResource, type CompetitionSeason } from './competitions';
 import type { MatchSummaryData, PlayerProfile, Team } from './types';
 import { dataStore, type DataStore } from './store';
 import { buildSlugMap, isValidPlayerSlug, type ResolvedPlayer, type SlugEntry } from './playerIdentity';
+import { missingArchiveRoster } from './providers/espn-edition';
 import { mapConcurrent } from './mapConcurrent';
 import { espnIndexRosters, espnIndexSources, type RosterIdentity } from './playerIndexCache';
 import { ReaderFailure } from './readerTransport';
@@ -27,10 +28,8 @@ interface PlayerIndex {
   byProvider: Map<string, string>;
 }
 
-// Once the edition's entrant list is verified, a team roster 404 is a coverage gap.
-function missingArchiveRoster(error: unknown): boolean {
-  return (error instanceof ReaderFailure && error.reason === 'unavailable') ||
-    (error instanceof Error && 'status' in error && error.status === 404);
+function unobservedReaderRoster(error: unknown): boolean {
+  return error instanceof ReaderFailure && error.reason === 'unavailable';
 }
 
 /** Resolve and load together so fallback repeats the complete slug lookup. */
@@ -47,7 +46,7 @@ export function loadPlayerBySlug(
     let unavailable: { error: unknown } | undefined;
     let index = await competitionPlayerIndex(rc, source, signal, error => {
       signal?.throwIfAborted();
-      if (rc.season.archiveRosters ? missingArchiveRoster(error) : espnIndexSources.has(source)) {
+      if (espnIndexSources.has(source) || (rc.season.archiveRosters && unobservedReaderRoster(error))) {
         unavailable ??= { error };
         return;
       }
@@ -122,16 +121,27 @@ export async function competitionPlayerIndex(
 ): Promise<PlayerIndex> {
   return runDataOperation(store, async (source) => {
     const teams = await source.getEditionTeams(rc);
-    // A published archive can deliberately cover only a few clubs. Its verified
-    // squads stay reusable even when the edition can never be complete.
-    const shared = espnIndexSources.has(source) && !rc.season.archiveRosters && teams.length > 0;
-    const snapshot = shared ? await espnIndexRosters(rc, teams, source, signal) : undefined;
+    const readSquad = async (teamId: string, freshness?: 'refresh') => {
+      try {
+        return await source.getSquad(rc, teamId, freshness);
+      } catch (error) {
+        // A season-qualified ESPN 404 for a verified entrant means no published
+        // roster. Sampled reads also throw the ESPN error after recording both sides.
+        if (missingArchiveRoster(rc, error)) {
+          if (isReaderOperationStore(source) && !isSampledComparisonStore(source)) throw new ReaderFailure('unavailable');
+          return [];
+        }
+        throw error;
+      }
+    };
+    const shared = espnIndexSources.has(source) && teams.length > 0;
+    const snapshot = shared ? await espnIndexRosters(rc, teams, readSquad, signal) : undefined;
     if (onSquadError) snapshot?.errors.forEach(onSquadError);
     const squads = snapshot?.squads ?? await mapConcurrent(teams, 4, async team => {
       signal?.throwIfAborted();
-      return source.getSquad(rc, team.id).catch(error => {
+      return readSquad(team.id).catch(error => {
         if (onSquadError) onSquadError(error);
-        else if (!rc.season.archiveRosters || !missingArchiveRoster(error)) throw error;
+        else if (!rc.season.archiveRosters || !unobservedReaderRoster(error)) throw error;
         return [];
       });
     });

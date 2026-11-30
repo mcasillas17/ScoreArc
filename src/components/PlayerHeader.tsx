@@ -75,7 +75,7 @@ export default function PlayerHeader({
           <p className="ph-club">
             <TeamBadge team={player.team} size={22} style={teamStyle ?? 'crest'} />
             {clubHref ? (
-              <Link href={clubHref}>{player.team.name}</Link>
+              <Link href={clubHref} prefetch={false}>{player.team.name}</Link>
             ) : (
               <span>{player.team.name}</span>
             )}
