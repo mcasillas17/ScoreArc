@@ -1,5 +1,6 @@
 'use client';
 
+import { imageThumbnail } from '@/lib/imageThumbnail';
 import { useId } from 'react';
 import type { Standing } from '@/server/data/types';
 import type { TeamStyle, Zone } from '@/server/data/competitions';
@@ -121,7 +122,7 @@ export default function ZoneRing({
                   </clipPath>
                 </defs>
                 <image
-                  href={src}
+                  href={imageThumbnail(src, 96)}
                   x={p.x - 15}
                   y={p.y - 15}
                   width={30}
@@ -151,7 +152,7 @@ export default function ZoneRing({
           </defs>
           <circle cx={CX} cy={CY - 38} r={24} fill="#f4f4f6" stroke="var(--text)" strokeWidth={2} />
           {leaderSrc ? (
-            <image href={leaderSrc} x={CX - 24} y={CY - 62} width={48} height={48}
+            <image href={imageThumbnail(leaderSrc, 96)} x={CX - 24} y={CY - 62} width={48} height={48}
               clipPath={`url(#lzr-hub-${uid})`} preserveAspectRatio="xMidYMid slice" />
           ) : null}
           <text x={CX} y={CY + 9} textAnchor="middle" fontSize={14} fontWeight={700} fill="var(--text)">{leader.team.name}</text>

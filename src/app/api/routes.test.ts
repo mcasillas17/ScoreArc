@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextRequest } from 'next/server';
 import { dataStore } from '@/server/data/store';
@@ -27,7 +28,7 @@ vi.mock('next/og', () => ({
     constructor(
       public element: React.ReactElement,
       public options: { width: number; height: number },
-    ) { super(); }
+    ) { super(renderToStaticMarkup(element), { headers: { 'content-type': 'image/png' } }); }
   },
 }));
 
@@ -273,6 +274,26 @@ describe.each(migratedRouteCases)('stable API errors — $name', (routeCase) => 
 
 
 describe('API CDN cache headers', () => {
+  it('extends CDN freshness only for a settled concluded bracket with a finished final', async () => {
+    const { GET } = await import('./[comp]/[season]/bracket/route');
+    const { mapBracket } = await import('@/server/data/providers/espn-bracket');
+    const { default: scoreboard } = await import('@/server/data/__fixtures__/espn-bracket-2022.json');
+    const bracket = mapBracket(scoreboard);
+    const read = vi.spyOn(dataStore, 'getBracket').mockResolvedValue(bracket);
+    const request = () => GET(new Request('http://x/api/world-cup/2026/bracket'), { params: Promise.resolve(wc) });
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-07-21T23:59:59Z'));
+      expect((await request()).headers.get('cache-control')).toContain('s-maxage=10,');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect((await request()).headers.get('cache-control')).toBe('public, max-age=60, s-maxage=3600, must-revalidate');
+      read.mockResolvedValue(bracket.filter(round => round.slug !== 'final'));
+      expect((await request()).headers.get('cache-control')).toContain('s-maxage=10,');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('sets s-maxage=10 for live routes, s-maxage=60 for standard routes, and s-maxage=3600 for archives', async () => {
     vi.spyOn(dataStore, 'getBracket').mockResolvedValueOnce([]);
     const liveRes = await (await import('./[comp]/[season]/bracket/route')).GET(
@@ -613,28 +634,26 @@ describe('GET /api/[comp]/[season]/matches — rejected input', () => {
 });
 
 const ogRoute = () => import('./og/route');
-// ImageResponse is mocked above, so these tests render the element with React,
-// never satori — `status` is set before rendering and a satori throw would not
-// fail here. What IS testable: which images/copy the element carries, and the
-// liveImage guard (the stubbed fetch below answers its HEAD checks; pass a
-// custom impl to simulate a dead image).
+// The renderer mock serializes the card tree so we can check the selected assets and copy.
+const png = readFileSync(new URL('../../../public/brand/scorearc-mark-512.png', import.meta.url));
+const raster = () => new Response(png, { headers: { 'content-type': 'image/png' } });
+const inlineRaster = 'data:image/png;base64,';
 const ogMarkup = async (
   query: string,
-  imageFetch: (url: string) => Promise<{ ok: boolean; body?: ReadableStream<Uint8Array> }> = async () => ({ ok: true }),
+  imageFetch: (url: string) => Promise<Response> = async () => raster(),
 ) => {
-  // NOTE: unstubAllGlobals below is a blunt reset — a future beforeEach-level
-  // stubGlobal in this file would be silently wiped by the first ogMarkup call.
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
-    body: new Response(new Uint8Array([137, 80, 78, 71])).body,
-    ...await imageFetch(String(url)),
-    headers: new Headers({ 'content-type': 'image/png' }),
-    arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer,
-  })));
+  const fetchImage = vi.fn((url: string, _init: RequestInit) => imageFetch(url));
+  vi.stubGlobal('fetch', fetchImage);
+  const mark = readFileSync(new URL('../../../public/brand/scorearc-mark-dark.svg', import.meta.url)).toString('base64');
+  vi.stubEnv('SCOREARC_OG_MARK', `data:image/svg+xml;base64,${mark}`);
   try {
     const response = await (await ogRoute()).GET(new NextRequest(`http://x/api/og${query}`));
     return {
       status: response.status,
-      html: renderToStaticMarkup((response as unknown as { element: React.ReactElement }).element),
+      html: await response.text(),
+      cache: response.headers.get('Cache-Control'),
+      cdn: response.headers.get('Vercel-CDN-Cache-Control'),
+      requests: fetchImage.mock.calls.map(([url, init]) => [url, init.method ?? 'GET']),
     };
   } finally {
     vi.unstubAllGlobals();
@@ -644,30 +663,94 @@ const ogMarkup = async (
 describe('GET /api/og — card variants', () => {
   const CREST = 'https://a.espncdn.com/i/teamlogos/soccer/500/227.png';
 
-  it('probes only assets drawn on a player share card', async () => {
-    const imageFetch = vi.fn(async (_url: string) => ({ ok: true }));
-    await ogMarkup(`?compId=liga-mx&subject=Player&crest=${encodeURIComponent(CREST)}`, imageFetch);
-    expect(imageFetch.mock.calls.map(([url]) => url).sort()).toEqual(
-      [CREST, 'http://x/brand/scorearc-mark-512.png'].sort(),
-    );
+  it('embeds the brand and fetches the player crest once', async () => {
+    const result = await ogMarkup(`?compId=liga-mx&subject=Player&crest=${encodeURIComponent(CREST)}`);
+    expect(result.requests).toEqual([[CREST, 'GET']]);
+    expect(result.html).toContain('data:image/svg+xml;base64,');
+    expect(result.html).toContain(inlineRaster);
+    expect(result.html).not.toContain(CREST);
+    expect(result.cdn).toBe('public, s-maxage=86400, stale-while-revalidate=604800');
+    expect(result.cache).toBe('public, max-age=300');
   });
 
-  it('embeds the brand asset without handing the renderer a local network URL', async () => {
-    const result = await ogMarkup('?compId=liga-mx');
-    expect(result.html).toContain('data:image/png;base64,');
-    expect(result.html).not.toContain('http://x/brand/scorearc-mark-512.png');
+  it('caches the canonical default card without requesting any external assets', async () => {
+    const result = await ogMarkup('?locale=es');
+    expect(result.html).toContain('Fútbol en vivo');
+    expect(result.requests).toEqual([]);
+    expect(result.cdn).toContain('s-maxage=86400');
   });
 
-  it('stops reading an oversized brand asset and renders without it', async () => {
+  it('stops reading oversized images even without a content length', async () => {
     const cancel = vi.fn();
     const body = new ReadableStream<Uint8Array>({
-      pull(controller) { controller.enqueue(new Uint8Array(32769)); },
+      pull(controller) { controller.enqueue(new Uint8Array(64 * 1024)); },
       cancel,
     });
-    const result = await ogMarkup('?compId=liga-mx', async () => ({ ok: true, body }));
+    const result = await ogMarkup('?compId=liga-mx', async () => new Response(body, { headers: { 'content-type': 'image/png' } }));
     expect(result.status).toBe(200);
-    expect(result.html).not.toContain('data:image/png;base64,');
+    expect(result.html).not.toContain(inlineRaster);
+    expect(result.cdn).toBe('no-store');
     expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['image/svg+xml', '<svg></svg>'],
+    ['image/png', '<html>invalid file</html>'],
+    ['image/png', '\x89PNG'],
+  ])('drops unsupported or malformed %s bytes and keeps the fallback out of caches', async (mediaType, body) => {
+    const result = await ogMarkup('?compId=liga-mx', async () => new Response(body, { headers: { 'content-type': mediaType } }));
+    expect(result.html).toContain('Liga MX');
+    expect(result.html).not.toContain(inlineRaster);
+    expect(result.cache).toBe('no-store');
+    expect(result.cdn).toBe('no-store');
+  });
+
+  it.each([
+    ['image/gif', 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='],
+    ['image/webp', 'UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEAAUAmJaQAA3AA/v89WAAAAA=='],
+  ])('falls back for %s, which the Edge PNG renderer silently leaves transparent', async (type, base64) => {
+    const result = await ogMarkup('?compId=liga-mx', async () => new Response(Buffer.from(base64, 'base64'), {
+      headers: { 'content-type': type },
+    }));
+    expect(result.html).not.toContain(`data:${type};base64,`);
+    expect(result.cdn).toBe('no-store');
+  });
+
+  it('loads a fallback crest only when the preferred flag fails, and retries the flag on the next request', async () => {
+    const link = `?champ=MEX&compId=world-cup&crest=${encodeURIComponent(CREST)}`;
+    const flag = 'https://flagcdn.com/w160/mx.png';
+    const degraded = await ogMarkup(link, async url => url === flag ? new Response(null, { status: 503 }) : raster());
+    expect(degraded.requests).toEqual([[flag, 'GET'], [CREST, 'GET']]);
+    expect(degraded.html).toContain(inlineRaster);
+    expect(degraded.cdn).toBe('no-store');
+    const recovered = await ogMarkup(link);
+    expect(recovered.requests).toEqual([[flag, 'GET']]);
+    expect(recovered.cdn).toContain('s-maxage=86400');
+  });
+
+  it('recovers from a late asset render failure without publishing a shared cache entry', async () => {
+    vi.spyOn(Response.prototype, 'arrayBuffer').mockRejectedValueOnce(new Error('invalid image data'));
+    const result = await ogMarkup('?compId=liga-mx');
+    expect(result.status).toBe(200);
+    expect(result.html).toContain('Liga MX');
+    expect(result.html).not.toContain(inlineRaster);
+    expect(result.cdn).toBe('no-store');
+  });
+
+  it('uses the team crest if a downloaded national flag cannot render', async () => {
+    vi.spyOn(Response.prototype, 'arrayBuffer').mockRejectedValueOnce(new Error('invalid flag'));
+    const result = await ogMarkup(`?champ=MEX&compId=world-cup&crest=${encodeURIComponent(CREST)}`);
+    expect(result.requests).toEqual([['https://flagcdn.com/w160/mx.png', 'GET'], [CREST, 'GET']]);
+    expect(result.html).toContain(inlineRaster);
+    expect(result.cdn).toBe('no-store');
+  });
+
+  it('returns an uncacheable error when the renderer cannot finish the image', async () => {
+    vi.spyOn(Response.prototype, 'arrayBuffer').mockRejectedValue(new Error('render failed'));
+    const result = await ogMarkup('?compId=liga-mx');
+    expect(result.status).toBe(500);
+    expect(result.cache).toBe('no-store');
+    expect(result.cdn).toBe('no-store');
   });
 
   it.each([
@@ -681,16 +764,16 @@ describe('GET /api/og — card variants', () => {
   });
 
   it('keeps the two América cards distinct when neither crest can load', async () => {
-    const men = await ogMarkup('?subject=Am%C3%A9rica&compId=liga-mx&comp=Liga+MX+Apertura+2026', async () => ({ ok: false }));
-    const women = await ogMarkup('?subject=Am%C3%A9rica&compId=liga-mx-femenil&comp=Liga+MX+Femenil+Apertura+2026', async () => ({ ok: false }));
+    const men = await ogMarkup('?subject=Am%C3%A9rica&compId=liga-mx&comp=Liga+MX+Apertura+2026', async () => new Response(null, { status: 404 }));
+    const women = await ogMarkup('?subject=Am%C3%A9rica&compId=liga-mx-femenil&comp=Liga+MX+Femenil+Apertura+2026', async () => new Response(null, { status: 404 }));
     expect(men.html).toContain('Liga MX Apertura 2026');
     expect(women.html).toContain('Liga MX Femenil Apertura 2026');
-    expect(men.html).not.toContain('<img');
-    expect(women.html).not.toContain('<img');
+    expect(men.html).not.toContain(inlineRaster);
+    expect(women.html).not.toContain(inlineRaster);
   });
 
   it('renders the same generic card for hidden and unknown competitions without loading assets', async () => {
-    const fetchImage = vi.fn(async () => ({ ok: true }));
+    const fetchImage = vi.fn(async () => raster());
     const query = '&subject=Demo&comp=Tournament&crest=' + encodeURIComponent(CREST);
     const hidden = await ogMarkup('?compId=womens-world-cup' + query, fetchImage);
     const missing = await ogMarkup('?compId=unknown-competition' + query, fetchImage);
@@ -716,7 +799,8 @@ describe('GET /api/og — card variants', () => {
     );
     expect(result.status).toBe(200);
     expect(result.html).toContain('América');
-    expect(result.html).toContain('teamlogos/soccer/500/227.png');
+    expect(result.requests).toEqual([[CREST, 'GET']]);
+    expect(result.html).toContain(inlineRaster);
     expect(result.html).toContain('Resultados en vivo');
   });
 
@@ -727,7 +811,8 @@ describe('GET /api/og — card variants', () => {
       `?champ=POR&name=Portland+Timbers&crest=${encodeURIComponent(CREST)}&compId=mls&locale=en`,
     );
     expect(result.status).toBe(200);
-    expect(result.html).toContain('teamlogos/soccer/500/227.png');
+    expect(result.requests).toEqual([[CREST, 'GET']]);
+    expect(result.html).toContain(inlineRaster);
     expect(result.html).not.toContain('flagcdn');
   });
 
@@ -735,7 +820,8 @@ describe('GET /api/og — card variants', () => {
     for (const query of ['?champ=MEX&name=M%C3%A9xico&compId=world-cup', '?champ=MEX&name=M%C3%A9xico']) {
       const result = await ogMarkup(`${query}&locale=en`);
       expect(result.status).toBe(200);
-      expect(result.html).toContain('flagcdn');
+      expect(result.requests).toEqual([['https://flagcdn.com/w160/mx.png', 'GET']]);
+      expect(result.html).toContain(inlineRaster);
     }
   });
 
@@ -744,7 +830,8 @@ describe('GET /api/og — card variants', () => {
       `?subject=Am%C3%A9rica&crest=${encodeURIComponent('https://cdn.scorearc.futbol/teams/mex-america')}&compId=liga-mx&locale=es`,
     );
     expect(result.status).toBe(200);
-    expect(result.html).toContain('https://cdn.scorearc.futbol/teams/mex-america');
+    expect(result.requests).toEqual([['https://cdn.scorearc.futbol/teams/mex-america', 'GET']]);
+    expect(result.html).toContain(inlineRaster);
   });
 
   it.each([
@@ -760,7 +847,9 @@ describe('GET /api/og — card variants', () => {
     );
     // The card renders (degraded, no image) — the hostile URL must not.
     expect(result.status).toBe(200);
-    expect(result.html).not.toContain('hostile.png');
+    expect(result.requests).toEqual([]);
+    expect(result.cdn).toBe('no-store');
+    expect(result.html).not.toContain(inlineRaster);
     expect(result.html).not.toContain('evil.example');
   });
 
@@ -769,7 +858,8 @@ describe('GET /api/og — card variants', () => {
       `?subject=X&crest=${encodeURIComponent('https://user:pw@a.espncdn.com/i/x.png')}&locale=en`,
     );
     expect(result.status).toBe(200);
-    expect(result.html).toContain('https://a.espncdn.com/i/x.png');
+    expect(result.requests).toEqual([['https://a.espncdn.com/i/x.png', 'GET']]);
+    expect(result.html).toContain(inlineRaster);
     expect(result.html).not.toContain('user:pw');
   });
 
@@ -793,17 +883,19 @@ describe('GET /api/og — card variants', () => {
   it('drops a crest whose URL no longer answers', async () => {
     const result = await ogMarkup(
       `?subject=Am%C3%A9rica&crest=${encodeURIComponent(CREST)}&compId=liga-mx&locale=es`,
-      async (url) => ({ ok: !url.includes('teamlogos') }),
+      async () => new Response(null, { status: 404 }),
     );
     expect(result.status).toBe(200);
     expect(result.html).toContain('América');
-    expect(result.html).not.toContain('teamlogos');
+    expect(result.html).not.toContain(inlineRaster);
+    expect(result.cdn).toBe('no-store');
   });
 
   it('renders the competition logo, not an emoji, on a competition card', async () => {
     const result = await ogMarkup('?compId=liga-mx&comp=Liga%20MX&locale=es');
     expect(result.status).toBe(200);
-    expect(result.html).toContain('thesportsdb.com');
+    expect(result.requests[0][0]).toContain('thesportsdb.com');
+    expect(result.html).toContain(inlineRaster);
     expect(result.html).not.toContain('🇲🇽');
   });
 });
@@ -853,36 +945,35 @@ describe('GET /api/og — validated locale', () => {
   it('drops off-allowlist crest redirects even when comparison mode is disabled', async () => {
     const result = await ogMarkup(
       `?subject=Am%C3%A9rica&crest=${encodeURIComponent('https://a.espncdn.com/i/teamlogos/soccer/500/227.png')}&compId=liga-mx&locale=en`,
-      async (url) => url.includes('teamlogos')
-        ? ({ ok: false, status: 302, headers: new Headers({ location: 'https://evil.example/evil.png' }) } as unknown as { ok: boolean })
-        : ({ ok: true }),
+      async () => new Response(null, { status: 302, headers: { location: 'https://evil.example/evil.png' } }),
     );
     expect(result.status).toBe(200);
-    expect(result.html).not.toContain('teamlogos');
+    expect(result.html).not.toContain(inlineRaster);
+    expect(result.cdn).toBe('no-store');
     expect(result.html).not.toContain('evil.example');
   });
 
   it('enforces HMAC signature verification when OG_SIGNING_SECRET is configured', async () => {
     vi.stubEnv('OG_SIGNING_SECRET', 'test-secret-with-at-least-16-chars');
     const signedPath = ogUrl({ compId: 'world-cup', comp: "Men's World Cup 2026", locale: 'en' });
-    const fetchMock = vi.fn(async () => new Response(new Uint8Array([137, 80, 78, 71]), {
-      status: 200,
-      headers: { 'content-type': 'image/png' },
-    }));
+    const fetchMock = vi.fn(async () => raster());
     vi.stubGlobal('fetch', fetchMock);
     try {
       const { GET } = await ogRoute();
       const okRes = await GET(new NextRequest(`http://x${signedPath}`));
       expect(okRes.status).toBe(200);
+      expect(okRes.headers.get('Vercel-CDN-Cache-Control')).toContain('s-maxage=86400');
       expect(fetchMock).toHaveBeenCalled();
 
       fetchMock.mockClear();
       const unsignedRes = await GET(new NextRequest('http://x/api/og?compId=world-cup&locale=en'));
       expect(unsignedRes.status).toBe(403);
+      expect(unsignedRes.headers.get('Cache-Control')).toBe('no-store');
       expect(fetchMock).not.toHaveBeenCalled();
 
       const tamperedRes = await GET(new NextRequest(`http://x${signedPath.replace('world-cup', 'liga-mx')}`));
       expect(tamperedRes.status).toBe(403);
+      expect(tamperedRes.headers.get('Cache-Control')).toBe('no-store');
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();

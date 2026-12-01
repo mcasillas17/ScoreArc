@@ -21,6 +21,7 @@ export interface DirectoryPlayer {
 interface PlayerIndex {
   /** A stale miss must await verified memberships before returning a 404. */
   confirm?: () => Promise<PlayerIndex>;
+  published?: boolean;
   directory: { players: DirectoryPlayer[]; totalTeams: number; teamsWithRoster: number };
   /** URL slug -> the player, for resolving a page request. */
   bySlug: Map<string, ResolvedPlayer>;
@@ -39,6 +40,7 @@ export function loadPlayerBySlug(
   store: DataStore = dataStore,
   signal?: AbortSignal,
   onOverview?: (overview: PlayerOverview) => void,
+  onVerifiedIndexMiss?: (teams: number) => void,
 ): Promise<PlayerProfile | null> {
   if (!isValidPlayerSlug(slug)) return Promise.resolve(null);
   return runDataOperation(store, async (source) => {
@@ -62,6 +64,10 @@ export function loadPlayerBySlug(
     const resolved = index.bySlug.get(slug);
     if (!resolved) {
       if (unavailable) throw unavailable.error;
+      const { totalTeams, teamsWithRoster } = index.directory;
+      if (index.published && totalTeams > 0 && teamsWithRoster === totalTeams) {
+        onVerifiedIndexMiss?.(totalTeams);
+      }
       return null;
     }
     const teamId = index.directory.players.find(player => player.slug === slug)?.teamId;
@@ -86,7 +92,7 @@ export function loadMatchSummaryWithSlugs(
   store: DataStore = dataStore, signal?: AbortSignal,
 ): Promise<MatchSummaryData> {
   return runDataOperation(store, async (source) => {
-    const summary = await source.getMatchSummary(rc, id, home, away);
+    const summary = await source.getMatchSummary(rc, id, home, away, signal);
     if (isReaderOperationStore(source)) return withSummaryPlayerSlugs(rc, summary, source);
     const links = new AbortController();
     const linkSignal = signal ? AbortSignal.any([signal, links.signal]) : links.signal;
@@ -151,11 +157,12 @@ export async function competitionPlayerIndex(
     });
 
     const index = buildPlayerIndex(teams, squads);
+    index.published = !!snapshot?.published && snapshot.errors.length === 0;
     const confirm = snapshot?.confirm;
     if (confirm) index.confirm = async () => {
       const latest = await confirm();
       if (onSquadError) latest.errors.forEach(onSquadError);
-      return buildPlayerIndex(teams, latest.squads);
+      return { ...buildPlayerIndex(teams, latest.squads), published: latest.errors.length === 0 };
     };
     return index;
   }, signal);

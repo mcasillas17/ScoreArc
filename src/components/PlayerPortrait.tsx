@@ -1,5 +1,6 @@
 'use client';
 /* eslint-disable @next/next/no-img-element */
+import { imageThumbnail } from '@/lib/imageThumbnail';
 import { useState } from 'react';
 
 export default function PlayerPortrait({ name, src }: { name: string; src: string | null }) {
@@ -9,7 +10,7 @@ export default function PlayerPortrait({ name, src }: { name: string; src: strin
   return (
     <div className="ph-portrait" aria-hidden={showPhoto ? undefined : true}>
       {showPhoto ? (
-        <img className="ph-headshot" src={src} alt={name} onError={() => setFailedSource(src)} />
+        <img className="ph-headshot" src={imageThumbnail(src, 192)} alt={name} onError={() => setFailedSource(src)} />
       ) : (
         <span className="ph-initials">{initials}</span>
       )}

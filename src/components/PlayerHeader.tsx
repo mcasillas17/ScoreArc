@@ -1,4 +1,5 @@
 /* eslint-disable @next/next/no-img-element */
+import { imageThumbnail } from '@/lib/imageThumbnail';
 import Link from 'next/link';
 import type { PlayerOverview, PlayerSeasonTotal } from '@/server/data/types';
 import type { Translator } from '@/i18n/translate';
@@ -66,7 +67,7 @@ export default function PlayerHeader({
           {player.age !== null && <span>{t('player.yearsOld', player.age)}</span>}
           {player.nationality && (
             <span className="ph-nation">
-              {player.flagUrl && <img className="ph-flag" src={player.flagUrl} alt="" />}
+              {player.flagUrl && <img className="ph-flag" src={imageThumbnail(player.flagUrl, 96)} alt="" />}
               {player.nationality}
             </span>
           )}

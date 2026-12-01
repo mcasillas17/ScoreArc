@@ -1,13 +1,25 @@
+import { readFileSync } from 'node:fs';
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // The dev indicator defaults to bottom-left, which is exactly where the
   // rail's pin button and the phone bar's first tab are. Dev only.
   env: {
+    // Inline the public mark at build time so Edge cards also work on protected previews.
+    SCOREARC_OG_MARK: `data:image/svg+xml;base64,${readFileSync(new URL('./public/brand/scorearc-mark-dark.svg', import.meta.url)).toString('base64')}`,
     SCOREARC_WEBSITE_STAGING_EDITIONS: process.env.SCOREARC_ENV === 'staging' && process.env.VERCEL_ENV !== 'production'
       ? (process.env.SCOREARC_STAGING_EDITIONS ?? '').split(',').map(scope => scope.trim()).join(',')
       : '',
   },
   devIndicators: { position: 'top-right' },
+  images: {
+    remotePatterns: [
+      new URL('https://cdn.scorearc.futbol/teams/*'),
+      new URL('https://espnmedia-cdn.akamaized.net/espn/media/common/**/*.jpg'),
+    ],
+    maximumRedirects: 0,
+    maximumResponseBody: 8 * 1024 * 1024,
+  },
   async headers() {
     const isProd = process.env.NODE_ENV === 'production';
     const csp = [

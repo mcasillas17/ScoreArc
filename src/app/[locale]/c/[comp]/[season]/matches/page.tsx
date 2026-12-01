@@ -7,7 +7,6 @@ import { resolveResource } from '@/server/data/editionResources';
 import { dataStore } from '@/server/data/store';
 import {
   monthRange,
-  nowWindowRange,
   seasonInitialMonth,
   seasonMonthBounds,
 } from '@/server/data/dateRange';
@@ -77,7 +76,6 @@ export default async function MatchesPage({
   // A past edition has nothing live, upcoming or recent by definition.
   const isCurrentEdition = rc.season.publication !== 'archive' && rc.season.id === rc.competition.currentSeasonId;
   const requestedView = firstSearchParam(query?.view);
-  const nowRange = nowWindowRange(new Date());
   let nowMatches: Match[] = [];
   let nowError: string | null = null;
   if (isCurrentEdition && requestedView !== 'calendar') {
@@ -163,7 +161,6 @@ export default async function MatchesPage({
             initialMatches={nowMatches}
             initialError={nowError}
             apiBase={apiBase}
-            range={nowRange}
             teamStyle={rc.competition.teamStyle}
             calendarHref={`${basePath}?view=calendar`}
             controls={controls}

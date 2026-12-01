@@ -68,7 +68,7 @@ Seven-day production function summaries across status codes, including automated
 | `locale/c/[comp]` | — | — | — | — | — | — |
 | `API edition/team/[teamId]` | — | — | — | — | — | — |
 
-The OG social image route had the highest API p95 with a substantial sample (2.88 s, 240 executions). It checks external assets, fetches a brand image, then streams a PNG. Standings form reached 1.45 s at p95. The player API had five executions, too few for a dependable release target.
+The OG social image route had the highest API p95 with a substantial sample (2.88 s, 240 executions). At that revision it checked external assets, fetched a brand image and streamed a PNG. Standings form reached 1.45 s at p95. The player API had five executions, too few for a dependable release target.
 
 ## Observed service and dependency timings
 
@@ -257,7 +257,7 @@ The input delays isolate redundant work and scheduling. The 266 ms player render
 
 ## Next.js HTTP routes and provider reads
 
-The baseline had 11 GET handlers. The combined leaders endpoint brings the total to 12, all of which go through `observeApiRoute`. The `scorearc_http` inbound event measures GET/automatic HEAD through handler completion for JSON and through final stream read, late failure or cancellation for OG. It records a bounded logical endpoint, method, status, outcome, duration and correlation ID. `SCOREARC_HTTP_TELEMETRY=1` or active comparison telemetry enables these logs. Outbound `scorearc_http` measures ESPN/reader fetch and body processing, including the wire outcome (headers alone do not establish success). SSR can generate outbound events without an inbound API event. The Grafana HTTP-health dashboard groups p95 by service, direction, dependency, method and endpoint across outcomes; filter by success or failure when comparing. Cached responses served at Vercel never invoke the handler. The PR adds a fixed `Server-Timing: app;dur=<ms>` on successful and error responses with either logging configuration, for same-origin browser Resource Timing and curl. It measures origin response-ready time. A CDN hit can replay the original timing header. Pair it with the edge cache status and client elapsed time. For OG, PNG streaming and network delivery continue beyond the header.
+The baseline had 11 GET handlers. The combined leaders endpoint brings the total to 12, all of which go through `observeApiRoute`. The `scorearc_http` inbound event measures GET/automatic HEAD through handler completion for JSON and through final stream read, late failure or cancellation for OG. It records a bounded logical endpoint, method, status, outcome, duration and correlation ID. `SCOREARC_HTTP_TELEMETRY=1` or active comparison telemetry enables these logs. Outbound `scorearc_http` measures ESPN/reader fetch and body processing, including the wire outcome (headers alone do not establish success). SSR can generate outbound events without an inbound API event. The Grafana HTTP-health dashboard groups p95 by service, direction, dependency, method and endpoint across outcomes; filter by success or failure when comparing. Cached responses served at Vercel never invoke the handler. The PR adds a fixed `Server-Timing: app;dur=<ms>` on successful and error responses with either logging configuration, for same-origin browser Resource Timing and curl. It measures origin response-ready time. A CDN hit can replay the original timing header. Pair it with the edge cache status and client elapsed time. For OG, the origin timing now includes PNG encoding. Network delivery follows the headers.
 
 | Next path (under /api/COMP/SEASON except OG) | What can block the response on an ESPN cache miss | Mapped in-process TTL |
 | --- | --- | --- |
@@ -265,12 +265,12 @@ The baseline had 11 GET handlers. The combined leaders endpoint brings the total
 | match/ID | One summary plus optional whole-edition player slug resolution when a scorer/lineup entry has an athlete ID. ESPN link enrichment has an 800ms budget. Opening a popup is distinct from enriching all matches in a list. | Summary 12s; roster below. |
 | standings | Provider table or configured derived tables; competition-specific edition validation. | 60s. |
 | standings/form | Table then enough consecutive scoreboard windows for each team's last five; later-phase leagues may need the whole season. Simultaneous reads for an edition share a result. | Shared in-flight request with 25s deadline, underlying tables/windows retain their TTLs. |
-| bracket | Monthly scoreboard range or current scoreboard then optional standings for playoff projection. | 8s. |
+| bracket | Monthly scoreboard range or current scoreboard then optional standings for playoff projection. | 8s while live or projected, 5 minutes for verified settled brackets. |
 | leaders, top-scorers, top-assists | The standings poll reads both boards and joins their player IDs once through leaders. The individual endpoints remain available. | Statistics and edition membership 60s. Mapped squad 300s in process plus the Next persistent cache revalidating at 300s. |
 | team/ID | Checked edition membership where required, then profile, roster, completed and upcoming schedules in parallel; potentially a verified standings read. | Team 120s when cacheable; squad/membership as above. |
 | player/SLUG | Edition membership and the shared slug index, then the profile. A completely cold edition index still reads every entrant’s roster. Current profiles have a shared 4s enrichment budget, including membership/identity/bio up to 2s each, overview up to 1.5s and game log up to 3s. Archived profiles use verified edition rosters. | Current player 120s, mapped squad 300s. |
 | news | One competition-specific attributed/general feed. | 90s. |
-| /api/og | Up to three parallel asset reads/checks on a champion card, two on a subject or competition card, 1.5s each; image render/stream follows. | Successful ImageResponse uses its framework cache policy; errors use no-store. |
+| /api/og | The renderer reads the selected remote image with a bounded GET (1.5s per asset), embeds the local brand, and finishes PNG encoding. A preferred flag can fall back to a crest. | Complete cards use a 5-minute browser cache and 24-hour Vercel CDN cache with seven days of stale revalidation. Degraded cards and errors use no-store. |
 
 Next JSON responses use CDN max-age/stale-while-revalidate of 10s/30s for live routes (matches, summary, bracket) and 60s/300s for standard routes. Archived editions use 1h/24h and errors use no-store. These are cache policies, not latency measurements. The in-process LRU has 500 entries. Scoreboard reads have a shared 15s clock across sequential months, a 4MiB per-response/16MiB aggregate cap, and enriched scoreboard+summary reads share a 15s clock. The PR extends a 15s dependency clock to previously unbounded default ESPN reads, including body consumption; shorter explicit budgets stay in effect. Selected reader mode allows a 5s first attempt within a 25s whole-operation budget shared with ESPN fallback (4 wire slots, 128 requests, 4MiB per response/32MiB overall). Compare mode also emits logical operation total duration, paired ESPN/reader durations, failures and decisions. Regular Vercel Analytics API failure events are deduplicated per endpoint/status/edition/minute and are unsuitable as a request count.
 
@@ -389,3 +389,58 @@ One Ochoa visit took 2,766 ms to first paint, including 2,235 ms before the brow
 | Haaland, fresh worker after API visit | 328 → 172 ms | 242 → 110 ms | — | 1 → 0 |
 
 The counts include background refreshes. A fresh worker with valid shared data eliminated its remaining standings call. Completely cold editions still needed all 48 World Cup or 20 Premier League squads. Cold API responses took 76 ms and 20 ms longer in these runs. Both builds returned identical complete JSON and rendered the same profile text, including one match and nine career rows for Ochoa and five matches and seven career rows for Haaland. English and Spanish visitors with JavaScript disabled could open complete server-rendered history. The new browser measurements describe the proposed change in a controlled replay. Its production effect requires field measurements after release.
+
+### API and image delivery, November 30
+
+Two local production builds, starting from `663e1e8`, served the same routes to
+Chrome with the browser cache disabled. The table gives total encoded image
+bytes observed during navigation and the following second. All image requests
+on the revised pages returned 200. Measurements use a 390px viewport at 2×
+device scale. The standings row is the median of three cold-browser visits.
+The other rows each represent one visit.
+
+| Page | Image requests before → after | Image bytes before → after |
+| --- | ---: | ---: |
+| Premier League standings | 43 → 23 | 1,885,655 → 189,203 |
+| Liga MX standings in Spanish | 39 → 21 | 1,761,024 → 155,810 |
+| World Cup home | 68 → 68 | 3,318,138 → 545,975 |
+| Homepage | 27 → 27 | 662,327 → 192,241 |
+
+On the Premier League standings runs (5 Mbps download, 100 ms latency, 4× CPU
+slowdown), median largest contentful paint went from 1,596 to 1,236 ms.
+Individual runs ranged from 1,460 to 3,108 ms before and 1,212 to 2,440 ms
+after. Other routes used an unthrottled connection. Homepage LCP was slower in
+its single run (1,548 to 2,464 ms) despite transferring fewer bytes. These
+samples establish the removal of duplicate downloads and image transfer. Use
+post-release field measurements to assess how the pages feel to visitors.
+
+**Player profiles after directory publication.** A separate production-mode
+replay started one cold process to publish each directory and a second process
+to serve a visitor. Its comparison used the same code with an empty directory.
+Both replayed the same ESPN responses with 60 ms per physical request. Fresh
+390px browser contexts excluded image and prefetch traffic. Each cell is the
+median of three independent trials.
+
+| Profile | Time to paint player name, empty → published | Full JSON API response, empty → published | Roster requests on visitor path | All ESPN requests on visitor path |
+| --- | ---: | ---: | ---: | ---: |
+| Guillermo Ochoa, World Cup 2026 | 1,192 → 240 ms | 1,337 → 409 ms | 48 → 0 | 59 → 10 |
+| Erling Haaland, Premier League 2026–27 | 684 → 216 ms | 738 → 291 ms | 20 → 0 | 30 → 9 |
+
+All 24 visitor requests returned 200. The JSON bodies matched their recorded
+profiles. Publication pays the roster cost ahead of the visitor. If a release
+probe fails or the stored evidence expires, the next lookup can still need
+upstream reads. In production, filter the opt-in `scorearc_player_index` log
+by competition, season, cache path and outcome. Use its `durationMs` and
+`ageMs` alongside correlated outbound `scorearc_http` roster events and browser
+paint by revision, excluding `ScoreArcPerfCheck` traffic.
+
+A November 30 production recheck before this change requested all 27 historical
+1998, 2002 and 2006 URLs that previously returned 500 and their 27 matching
+APIs. All 54 returned an appropriate 404. Beckham (2006) and Vugrinec (2002)
+also returned the expected player and team on both the website and API.
+
+At the time of that recheck, the preceding profile change (PR #345) had been
+live for about 15 minutes. Across equal 12-minute windows on November 30 UTC,
+Speed Insights recorded seven desktop player first paints from 17:20–17:32 and
+one from 17:33–17:45. Both medians were 1,441 ms. This sample is too small to
+establish a real-user speedup from that release.

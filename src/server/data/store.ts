@@ -56,6 +56,7 @@ import {
 } from './providers/espn-summary';
 import { mapConcurrent } from './mapConcurrent';
 import { TtlCache } from './cache';
+import { isSettledBracket, isSettledMatchRange, SETTLED_ORIGIN_TTL_MS } from './settledMatches';
 import { matchDerivedMembership, MAX_EDITION_TEAMS, MAX_SQUAD_PLAYERS, withEditionResources } from './editionResources';
 import { currentWeekRange, editionBounds, forwardRange, nowWindowRange } from './dateRange';
 import { abortable, fetchScoreboardWindow, verifyUndatedScoreboard, boundedFetchJson, type ScoreboardFetchJson } from './scoreboardWindow';
@@ -66,12 +67,12 @@ import { abortable, fetchScoreboardWindow, verifyUndatedScoreboard, boundedFetch
 export interface DataStore {
   getMatches(rc: CompetitionSeason, range?: string, signal?: AbortSignal): Promise<Match[]>;
   getFixtures(rc: CompetitionSeason, range: string, signal?: AbortSignal): Promise<Match[]>;
-  getLiveWindow(rc: CompetitionSeason): Promise<Match[]>;
+  getLiveWindow(rc: CompetitionSeason, signal?: AbortSignal): Promise<Match[]>;
   getUpcoming(rc: CompetitionSeason, limit?: number, signal?: AbortSignal): Promise<Match[]>;
   getEditionTeams(rc: CompetitionSeason): Promise<Team[]>;
   getStandings(rc: CompetitionSeason): Promise<Group[]>;
   getBracket(rc: CompetitionSeason): Promise<BracketRound[]>;
-  getMatchSummary(rc: CompetitionSeason, eventId: string, homeId: string, awayId: string): Promise<MatchSummaryData>;
+  getMatchSummary(rc: CompetitionSeason, eventId: string, homeId: string, awayId: string, signal?: AbortSignal): Promise<MatchSummaryData>;
   getLeaders(rc: CompetitionSeason): Promise<{ scorers: StatLeader[]; assists: StatLeader[] }>;
   getNews(rc: CompetitionSeason, attributedOnly?: boolean): Promise<NewsArticle[]>;
   getTeam(rc: CompetitionSeason, teamId: string): Promise<TeamProfile | null>;
@@ -190,17 +191,18 @@ export function createDataStore(deps: DataDeps): DataStore {
   async function loadWindow(
     rc: CompetitionSeason,
     range: string,
-    cacheKey: string,
-    ttlMs: number,
+    kind: 'week' | 'fixtures' | 'live',
     signal?: AbortSignal,
   ): Promise<Match[]> {
     signal?.throwIfAborted();
-    const k = key(rc, cacheKey);
+    const k = key(rc, `${kind}:${range}`);
     const cached = deps.cache.get(k) as Match[] | undefined;
     if (cached) return cached;
     const raw = await fetchScoreboardWindow(rc, range, deps.fetchJson, signal);
     const matches = scopedScoreboard(rc, raw)
       .sort((a, b) => new Date(a.kickoff).getTime() - new Date(b.kickoff).getTime());
+    let ttlMs = 10_000;
+    if (kind === 'fixtures') ttlMs = isSettledMatchRange(range, matches, now()) ? SETTLED_ORIGIN_TTL_MS : 120_000;
     deps.cache.set(k, matches, ttlMs);
     return matches;
   }
@@ -208,7 +210,7 @@ export function createDataStore(deps: DataDeps): DataStore {
   function getFixtures(rc: CompetitionSeason, range: string, signal?: AbortSignal): Promise<Match[]> {
     // The weekly match wheel displays live scores; calendar windows can be held longer.
     const weekly = range === currentWeekRange(new Date(now()));
-    return loadWindow(rc, range, `${weekly ? 'week' : 'fixtures'}:${range}`, weekly ? 10_000 : 120_000, signal);
+    return loadWindow(rc, range, weekly ? 'week' : 'fixtures', signal);
   }
 
   async function computeTables(
@@ -273,7 +275,9 @@ export function createDataStore(deps: DataDeps): DataStore {
   async function getMatchSummary(
     rc: CompetitionSeason, eventId: string, homeId: string, awayId: string, signal?: AbortSignal,
   ): Promise<MatchSummaryData> {
-    return (await loadSummary(rc, eventId, homeId, awayId, signal)).data;
+    signal?.throwIfAborted();
+    const readSignal = signal && AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+    return (await loadSummary(rc, eventId, homeId, awayId, readSignal)).data;
   }
 
   async function loadStandings(rc: CompetitionSeason, strict = requiresEditionEvidence(rc), signal?: AbortSignal): Promise<Group[]> {
@@ -483,9 +487,9 @@ export function createDataStore(deps: DataDeps): DataStore {
     // scoreboard as getFixtures, on its own cache key and a far shorter TTL:
     // the band polls every 30s, and serving it a 120s-old entry would render
     // "67'" beside a two-minute-old scoreline.
-    async getLiveWindow(rc): Promise<Match[]> {
+    async getLiveWindow(rc, signal): Promise<Match[]> {
       const range = nowWindowRange(new Date(now()));
-      return loadWindow(rc, range, `live:${range}`, 15_000);
+      return loadWindow(rc, range, 'live', signal);
     },
 
     // The next fixtures, however far out they are.
@@ -502,16 +506,14 @@ export function createDataStore(deps: DataDeps): DataStore {
     async getUpcoming(rc, limit = 12, signal?: AbortSignal): Promise<Match[]> {
       signal?.throwIfAborted();
       const range = forwardRange(new Date(now()));
-      const k = key(rc, `upcoming:${range}:${limit}`);
-      const cached = deps.cache.get(k) as Match[] | undefined;
-      if (cached) return cached;
-      const raw = await fetchScoreboardWindow(rc, range, deps.fetchJson, signal);
-      const upcoming = scopedScoreboard(rc, raw)
-        .filter((m) => m.state === 'scheduled')
-        .sort(compareUpcomingMatches)
-        .slice(0, limit);
-      deps.cache.set(k, upcoming, 60_000);
-      return upcoming;
+      const k = key(rc, `upcoming:${range}`);
+      let upcoming = deps.cache.get(k) as Match[] | undefined;
+      if (!upcoming) {
+        const raw = await fetchScoreboardWindow(rc, range, deps.fetchJson, signal);
+        upcoming = scopedScoreboard(rc, raw).filter(m => m.state === 'scheduled').sort(compareUpcomingMatches);
+        deps.cache.set(k, upcoming, 60_000);
+      }
+      return upcoming.slice(0, limit);
     },
 
     // A club within one competition. Three payloads fetched in parallel and
@@ -757,7 +759,7 @@ export function createDataStore(deps: DataDeps): DataStore {
         }
       }
       const rounds = mapBracket(raw, rc.season.playoffFormat, groups);
-      deps.cache.set(k, rounds, 8_000);
+      deps.cache.set(k, rounds, isSettledBracket(rc, rounds, now()) ? SETTLED_ORIGIN_TTL_MS : 8_000);
       return rounds;
     },
 

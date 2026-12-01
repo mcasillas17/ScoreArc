@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { unstable_cache } from 'next/cache';
+import { correlationFields, healthMetadata, httpHealthEnabled } from '@/lib/telemetry/http';
 import type { CompetitionSeason } from './competitions';
 import { mapConcurrent } from './mapConcurrent';
 import { EspnEditionError } from './providers/espn-edition';
@@ -15,6 +16,7 @@ export const rosterFreshMs = (rc: CompetitionSeason) => rc.season.publication ==
 export const rosterObservedAt = new WeakMap<SquadPlayer[], number>();
 export type RosterIdentity = Pick<SquadPlayer, 'id' | 'name' | 'jersey'>;
 type Snapshot = { squads: Record<string, RosterIdentity[]>; verifiedAt: number };
+type IndexCacheRead = 'warm' | 'blocking' | 'refreshing' | 'repair' | 'direct' | 'confirmation';
 type Active = () => boolean;
 const pending = new Map<string, { callers: Set<Active>; read: Promise<{ snapshot: Snapshot; errors: unknown[] }> }>();
 
@@ -52,6 +54,15 @@ function refreshRosters(key: string, teamIds: string[], archive: boolean, getSqu
 
 /** Publish one serializable identity projection per verified entrant set. */
 export async function espnIndexRosters(rc: CompetitionSeason, teams: Team[], readSquad: (teamId: string, freshness: 'refresh') => Promise<SquadPlayer[]>, signal?: AbortSignal) {
+  const started = httpHealthEnabled() ? performance.now() : undefined;
+  let cache: IndexCacheRead = 'warm';
+  function observe(path: IndexCacheRead, outcome: 'complete' | 'partial' | 'cancelled' | 'error', verifiedAt?: number, since = started) {
+    if (since === undefined) return;
+    const age = verifiedAt === undefined ? undefined : Date.now() - verifiedAt;
+    console.info(JSON.stringify({ event: 'scorearc_player_index', service: 'frontend', ...healthMetadata(), ...correlationFields(),
+      competition: rc.competition.id, season: rc.season.id, cache: path, outcome, ageMs: age !== undefined && age >= 0 ? age : undefined,
+      durationMs: Math.round(performance.now() - since) }));
+  }
   const teamIds = teams.map(team => team.id).sort();
   const key = JSON.stringify([rc.competition.id, rc.season.id, teamIds]);
   let served = false;
@@ -63,6 +74,7 @@ export async function espnIndexRosters(rc: CompetitionSeason, teams: Team[], rea
   const load = (background: boolean) => refreshRead ??= refreshRosters(key, teamIds, rc.season.publication === 'archive', getSquad,
     () => (background && served) || !signal?.aborted);
   const refresh = async () => {
+    if (cache === 'warm') cache = 'blocking';
     // A caller served a stale hit leaves the Next background refresh running.
     refreshed = await load(true);
     if (refreshed.errors.length) throw new Error('Incomplete edition rosters');
@@ -70,36 +82,62 @@ export async function espnIndexRosters(rc: CompetitionSeason, teams: Team[], rea
   };
   // Next keys on callback.toString(). A bound function has the same native
   // representation in independently minified API and page bundles.
-  const read = unstable_cache(refresh.bind(null), ['espn-edition-player-identities-v2', key], { revalidate: rosterFreshMs(rc) / 1000 });
+  const keys = ['espn-edition-player-identities-v2', key];
+  const wait = <T>(value: Promise<T>) => signal ? abortable(value, signal) : value;
+  const read = (parts: string[]) => wait(unstable_cache(refresh.bind(null), parts, { revalidate: rosterFreshMs(rc) / 1000 })());
+  const expired = (data: Snapshot) => Date.now() - data.verifiedAt > rosterFreshMs(rc) || Date.now() < data.verifiedAt;
+  let published = true;
   let snapshot: Snapshot;
   try {
-    snapshot = await (signal ? abortable(read(), signal) : read());
+    snapshot = await read(keys);
+    // Next ages the entry from its write. A repaired club can expire sooner.
+    // A single repair slot shares that replacement across workers.
+    if (!refreshRead && expired(snapshot)) {
+      signal?.throwIfAborted();
+      cache = 'repair';
+      snapshot = await read([...keys, 'repair']);
+      if (!refreshRead && expired(snapshot)) {
+        // Both slots still hold older evidence. Verify the request directly
+        // but only advertise a publication when Next actually ran its writer.
+        cache = 'direct';
+        refreshed = await wait(load(false));
+        snapshot = refreshed.snapshot;
+        published = false;
+      }
+    }
+    signal?.throwIfAborted();
     served = true;
   } catch (error) {
-    signal?.throwIfAborted();
-    if (!refreshed?.errors.length) throw error;
+    if (signal?.aborted || !refreshed?.errors.length) {
+      observe(cache, signal?.aborted ? 'cancelled' : 'error');
+      signal?.throwIfAborted();
+      throw error;
+    }
     snapshot = refreshed.snapshot;
   }
-  signal?.throwIfAborted();
   // Standings can reorder existing entrants. Preserve the caller's ordering
   // for a transferred athlete appearing on two rosters.
   const ordered = (data: Snapshot) => teams.map(team => data.squads[team.id]);
   const confirm = async () => {
-    signal?.throwIfAborted();
     // Join the refresh Next started for this stale entry, even if its provider
     // reads finished before the slug lookup. Other misses share the edition key.
-    const latest = await (signal ? abortable(load(false), signal) : load(false));
-    return { squads: ordered(latest.snapshot), errors: latest.errors };
+    const since = started === undefined ? undefined : performance.now();
+    try {
+      signal?.throwIfAborted();
+      const latest = await wait(load(false));
+      observe('confirmation', latest.errors.length ? 'partial' : 'complete',
+        latest.errors.length < teams.length ? latest.snapshot.verifiedAt : undefined, since);
+      return { squads: ordered(latest.snapshot), errors: latest.errors };
+    } catch (error) {
+      observe('confirmation', signal?.aborted ? 'cancelled' : 'error', undefined, since);
+      throw error;
+    }
   };
-  // A repaired edition may contain older clubs. Next ages the whole entry
-  // from its write, so verify the expired clubs at their own original deadline.
-  if (!refreshRead && Date.now() - snapshot.verifiedAt > rosterFreshMs(rc)) {
-    refreshed = await (signal ? abortable(load(false), signal) : load(false));
-    snapshot = refreshed.snapshot;
-  }
   const refreshing = !!refreshRead && snapshot !== refreshed?.snapshot;
+  const errors = snapshot === refreshed?.snapshot ? refreshed.errors : [];
+  observe(refreshing ? 'refreshing' : cache, errors.length ? 'partial' : 'complete', errors.length < teams.length ? snapshot.verifiedAt : undefined);
   return {
-    squads: ordered(snapshot), errors: snapshot === refreshed?.snapshot ? refreshed.errors : [],
+    squads: ordered(snapshot), errors, published,
     confirm: refreshing ? confirm : undefined,
   };
 }

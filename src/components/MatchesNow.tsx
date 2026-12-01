@@ -24,7 +24,6 @@ interface Props {
   apiBase: string;
   teamBase?: string;
   playerBase?: string;
-  range: string;
   teamStyle?: TeamStyle;
   /** Where "the full calendar" lives, so the empty state is not a dead end. */
   calendarHref: string;
@@ -62,7 +61,6 @@ export default function MatchesNow({
   hasSummary = true,
   teamBase,
   playerBase,
-  range,
   teamStyle = 'crest',
   calendarHref,
   controls,
@@ -87,7 +85,7 @@ export default function MatchesNow({
     let alive = true;
     async function poll(signal: AbortSignal) {
       try {
-        const next = await fetchMatches(apiBase, range, signal);
+        const next = await fetchMatches(apiBase, 'now', signal);
         if (!alive) return;
         setMatches(next);
         setNow(new Date());
@@ -109,7 +107,7 @@ export default function MatchesNow({
       alive = false;
       stop();
     };
-  }, [apiBase, range]);
+  }, [apiBase]);
 
   const { lead, sections } = useMemo(() => {
     const clock = now ?? new Date();

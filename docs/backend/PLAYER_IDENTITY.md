@@ -74,6 +74,17 @@ The edition entrants, identity projection, full team rosters and current profile
   a provider-scoped value, never resolved there
   ([READER_CONTRACT, T16.2](READER_CONTRACT.md#t162-identity-and-dto-contract)).
 
+## Website directory freshness
+
+The ESPN website store caches the collision-safe player directory by competition,
+season and sorted entrant IDs. For the current World Cup and Premier League,
+frontend releases populate this cache through the ordinary player lookup. A
+complete roster set can then serve a new worker. The oldest club observation
+sets the five-minute current-season freshness deadline. Expired evidence still
+needs verification for a missing slug, including transfers. Archive directories
+retain their daily verification window. Release warmup runs once per deployment.
+The next ordinary lookup handles later refreshes. See [frontend promotion](RELEASES.md#project-scoped-vercel-promotion).
+
 ## Enforcement
 
 The frontend test suite asserts no rendered `href` matches

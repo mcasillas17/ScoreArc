@@ -1,7 +1,7 @@
 import { parseRange } from './dateRange';
 
 interface MatchQuery {
-  // Explicit window, or null meaning "the current week".
+  // Explicit calendar dates, the rolling Now window, or null for the current week.
   range: string | null;
   // Only 'scheduled' today: the forward feed, or a filter within a range.
   state: 'scheduled' | null;
@@ -32,7 +32,7 @@ function daysInRange(range: string): number {
  */
 export function parseMatchQuery(params: URLSearchParams): { query: MatchQuery } | { error: string } {
   const rawRange = params.get('range');
-  const range = rawRange === null ? null : parseRange(rawRange);
+  const range = rawRange === 'now' ? 'now' : parseRange(rawRange);
   if (rawRange !== null && range === null) {
     return { error: 'range must be YYYYMMDD-YYYYMMDD, ordered, and at most 92 days' };
   }
@@ -48,7 +48,7 @@ export function parseMatchQuery(params: URLSearchParams): { query: MatchQuery } 
     return { error: "detail must be 'summary'" };
   }
   const summary = rawDetail === 'summary';
-  if (summary && range !== null && daysInRange(range) > MAX_SUMMARY_DAYS) {
+  if (summary && range !== null && (range === 'now' || daysInRange(range) > MAX_SUMMARY_DAYS)) {
     return { error: `detail=summary costs one request per match and is limited to ${MAX_SUMMARY_DAYS} days` };
   }
 

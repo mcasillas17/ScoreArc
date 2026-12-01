@@ -1,0 +1,16 @@
+{
+  "ref": "public_team_crest_cache",
+  "description": "Cache public ScoreArc team crests",
+  "expression": "(http.host eq \"cdn.scorearc.futbol\" and starts_with(http.request.uri.path, \"/teams/\") and http.request.uri.query eq \"\")",
+  "action": "set_cache_settings",
+  "action_parameters": {
+    "cache": true,
+    "edge_ttl": {
+      "mode": "bypass_by_default",
+      "status_code_ttl": [
+        { "status_code_range": { "from": 400, "to": 599 }, "value": -1 }
+      ]
+    }
+  },
+  "enabled": true
+}

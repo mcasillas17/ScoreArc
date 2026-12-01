@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { changedPaths, deployedBase, deploymentRequest, flyMachineList, githubClient, ingesterVerification, paginate, validateVercel, confirmVercelPublication, promoteVercelPublication, verifyIngesterMachines } from './production-release.mjs';
+import { changedPaths, deployedBase, deploymentRequest, flyMachineList, githubClient, ingesterVerification, paginate, validateVercel, confirmVercelPublication, promoteVercelPublication, verifyIngesterMachines, warmPlayerIndexes, warmPublishedPlayerIndexes } from './production-release.mjs';
 import { previewBuildRequired } from './production-preview.mjs';
 
 const sha = 'a'.repeat(40);
@@ -224,6 +224,35 @@ describe('project-scoped Vercel promotion', () => {
       throw new Error(`Unexpected request: ${url.pathname}`);
     });
   }
+  it('warms only the two current player indexes on the exact staged host, with one bounded GET per edition', async () => {
+    const api = provider({ candidate: { ...deployment, url: 'test.vercel.app' } });
+    const visits: string[] = [];
+    const fetcher = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.hostname === 'api.vercel.com') return api(input, init);
+      expect(['test.vercel.app', 'www.scorearc.futbol']).toContain(url.hostname);
+      expect(init?.redirect).toBe('error');
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      const headers = new Headers(init?.headers);
+      expect(headers.get('authorization')).toBeNull();
+      expect(headers.get('x-vercel-protection-bypass')).toBeNull();
+      expect(headers.get('user-agent')).toContain('ScoreArcPerfCheck');
+      visits.push(url.hostname + url.pathname);
+      const wc = url.pathname.includes('world-cup');
+      return new Response(null, { status: wc || url.hostname === 'www.scorearc.futbol' ? 404 : 401,
+        headers: { 'x-scorearc-player-index-teams': wc ? '48' : '20', 'cache-control': 'no-store' } });
+    };
+    expect(await warmPlayerIndexes(env, 'https://test.vercel.app', fetcher)).toEqual([
+      { edition: 'world-cup/2026', teams: 48 }, { edition: 'premier-league/2026-27', teams: null },
+    ]);
+    await expect(warmPublishedPlayerIndexes('world-cup', fetcher)).resolves.toEqual([{ edition: 'premier-league/2026-27', teams: 20 }]);
+    expect(visits).toEqual(['test.vercel.app/api/world-cup/2026/player/scorearc-index-publication-probe',
+      'test.vercel.app/api/premier-league/2026-27/player/scorearc-index-publication-probe',
+      'www.scorearc.futbol/api/premier-league/2026-27/player/scorearc-index-publication-probe']);
+    expect(api.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
+    const wrong = provider({ candidate: { ...deployment, url: 'another.vercel.app' } });
+    await expect(warmPlayerIndexes(env, 'https://test.vercel.app', wrong)).rejects.toThrow();
+  });
   it.each([201, 202])('confirms exact production publication after bodyless HTTP %s without account lookups', async status => {
     const fetcher = provider({ status, jobs: [
       { ...job, toDeploymentId: 'dpl_previous' },

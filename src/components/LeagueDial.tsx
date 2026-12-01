@@ -1,5 +1,6 @@
 'use client';
 
+import { imageThumbnail } from '@/lib/imageThumbnail';
 import { useId } from 'react';
 import type { Standing } from '@/server/data/types';
 import { splitByCut } from './splitByCut';
@@ -53,7 +54,7 @@ function CrestDisc({
       <circle cx={x} cy={y} r={r} fill="#f4f4f6" />
       {src ? (
         <image
-          href={src}
+          href={imageThumbnail(src, 96)}
           x={x - r}
           y={y - r}
           width={r * 2}

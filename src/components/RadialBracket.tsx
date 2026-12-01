@@ -1,5 +1,6 @@
 'use client';
 
+import { imageThumbnail } from '@/lib/imageThumbnail';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { BracketRound, BracketMatch, BracketTeam } from '@/server/data/types';
 import { type ChampionTitleKey, type TeamStyle } from '@/server/data/competitions';
@@ -127,7 +128,8 @@ const CREST_MAP: Record<string, string> = {
 };
 
 function crestSrc(abbr: string): string | null {
-  return CREST_MAP[abbr.toUpperCase()] ?? null;
+  const source = CREST_MAP[abbr.toUpperCase()];
+  return source ? imageThumbnail(source, 96) : null;
 }
 
 
@@ -1011,7 +1013,7 @@ function OuterTeam({
               x={node.x}
               y={node.y}
               r={node.discR}
-              href={clubCrest}
+              href={imageThumbnail(clubCrest, 96)}
               fit="meet"
               bg="#f4f4f6"
               ringStroke={ringStroke}
@@ -1153,7 +1155,7 @@ function InnerHop({
   if (teamStyle === 'crest') {
     const img = team.crestUrl ?? crestSrc(team.abbr);
     disc = img ? (
-      <ImageDisc id={`hop-${team.id}-${node.depth}`} x={0} y={0} r={r} href={img} fit="meet" bg="#f4f4f6" ringStroke={ringStroke} ringWidth={ringWidth} />
+      <ImageDisc id={`hop-${team.id}-${node.depth}`} x={0} y={0} r={r} href={imageThumbnail(img, 96)} fit="meet" bg="#f4f4f6" ringStroke={ringStroke} ringWidth={ringWidth} />
     ) : (
       <FallbackDisc x={0} y={0} r={r} abbr={team.abbr} ringStroke={ringStroke} ringWidth={ringWidth} />
     );

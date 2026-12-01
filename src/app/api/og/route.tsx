@@ -18,65 +18,70 @@ export const runtime = 'edge';
 // Satori rules that have already crashed this route: no undefined style
 // values (its parser trims strings unconditionally), explicit display:flex on
 // any div with more than one child, no CSS filter support — and it aborts the
-// WHOLE render when any <img> URL fails to fetch, which is why every image
-// below goes through liveImage() first.
+// WHOLE render when an image fails. Give the renderer local image bytes.
 
 const assetHosts = new Map([
   ['a.espncdn.com', 'espn_cdn'], ['cdn.scorearc.futbol', 'scorearc_cdn'],
   ['r2.thesportsdb.com', 'thesportsdb_cdn'], ['flagcdn.com', 'flagcdn'],
 ]);
 
-/**
- * Confirm an image URL actually answers before satori embeds it: a rotted
- * crest in a years-old share link must degrade to a card without the crest,
- * not to an empty reply. The local brand asset is embedded for the renderer.
- */
-async function liveImage(url: string | null, endpoint: 'og-crest' | 'og-flag' | 'og-logo' | 'og-mark'): Promise<string | null> {
-  if (!url) return null;
-  const inline = endpoint === 'og-mark';
-  const method = inline ? 'GET' : 'HEAD';
-  const measuring = httpHealthEnabled();
-  let started = measuring ? performance.now() : 0;
-  let measuredUrl: string | undefined = measuring ? url : undefined;
+// Mirrors can serve different raster formats at extensionless URLs. Check the
+// bytes as well as Content-Type, including the terminator for truncated bodies.
+function matchesRasterType(binary: string, type: string): boolean {
+  switch (type) {
+    case 'image/png':
+      return binary.startsWith('\x89PNG\r\n\x1a\n\0\0\0\rIHDR') && binary.endsWith('\0\0\0\0IEND\xaeB\x60\x82');
+    case 'image/jpeg':
+      return binary.startsWith('\xff\xd8\xff') && binary.endsWith('\xff\xd9');
+    default:
+      return false;
+  }
+}
+
+type ImageEndpoint = 'og-crest' | 'og-flag' | 'og-logo';
+
+async function liveImage(url: string, endpoint: ImageEndpoint): Promise<string | null> {
+  const maxBytes = 1024 * 1024;
   const timeout = AbortSignal.timeout(1500);
+  let measuredUrl: string | undefined = httpHealthEnabled() ? url : undefined;
+  let started = performance.now();
   let status: number | null = null;
   let outcome = 'network';
   let bytes = 0;
   function recordHop(status: number | null, outcome: string, bytes: number) {
     if (!measuredUrl) return;
-    const host = URL.canParse(measuredUrl) ? new URL(measuredUrl).hostname : '';
-    emitHttpHealth({ direction: 'outbound', endpoint, dependency: inline ? 'site_asset' : assetHosts.get(host) ?? 'other_asset',
-      method, status, outcome, durationMs: Math.max(0, Math.round(performance.now() - started)), bytes });
+    const host = new URL(measuredUrl).hostname;
+    emitHttpHealth({ direction: 'outbound', endpoint, dependency: assetHosts.get(host) ?? 'other_asset',
+      method: 'GET', status, outcome, durationMs: Math.max(0, Math.round(performance.now() - started)), bytes });
   }
   try {
-    // Timeboxed and redirect-checked: a slow CDN degrades like a dead one, and
-    // redirects cannot leave the asset allowlist (or occur on the local mark).
-    let resolvedUrl = url;
     const res = await fetchObservedRedirects(
       url,
-      address => fetch(address, { method, redirect: 'manual', signal: timeout }),
-      inline ? undefined : target => target.protocol === 'https:' && !target.port && assetHosts.has(target.hostname),
+      address => fetch(address, {
+        method: 'GET', redirect: 'manual', signal: timeout, cache: 'no-store',
+        headers: { Accept: 'image/png, image/jpeg' },
+      }),
+      target => target.protocol === 'https:' && !target.port && assetHosts.has(target.hostname),
       (redirect, next) => {
         recordHop(redirect.status, next ? 'success' : 'redirect', 0);
-        if (next) resolvedUrl = next;
-        measuredUrl = measuring ? next : undefined;
+        if (measuredUrl) measuredUrl = next;
         started = performance.now();
       },
     );
     status = res.status;
-    if (!res.ok) { outcome = 'http_error'; return null; }
-    if (!inline) {
-      const mediaType = res.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
-      if (mediaType && !mediaType.startsWith('image/')) {
-        outcome = 'body';
-        return null;
-      }
-      outcome = 'success';
-      return resolvedUrl;
+    if (!res.ok) {
+      outcome = 'http_error';
+      await res.body?.cancel();
+      return null;
     }
     outcome = 'body';
-    if (res.headers.get('content-type')?.split(';')[0] !== 'image/png' || !res.body) return null;
-    // Our 25 KiB brand PNG stays local; Satori rejects loopback URLs in development.
+    const mediaType = res.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
+    // Resvg paints JPEG and PNG. It can silently leave GIF and WebP transparent.
+    if (!res.body || (mediaType !== 'image/png' && mediaType !== 'image/jpeg')
+        || Number(res.headers.get('content-length')) > maxBytes) {
+      await res.body?.cancel();
+      return null;
+    }
     const reader = res.body.getReader();
     let binary = '';
     try {
@@ -84,19 +89,21 @@ async function liveImage(url: string | null, endpoint: 'og-crest' | 'og-flag' | 
         const { done, value } = await reader.read();
         if (done) break;
         bytes += value.length;
-        if (bytes > 65536) {
+        if (bytes > maxBytes) {
           await reader.cancel();
           return null;
         }
-        binary += String.fromCharCode(...value);
+        // Spreading an entire CDN chunk can exceed the Edge call stack.
+        for (let offset = 0; offset < value.length; offset += 8192) {
+          binary += String.fromCharCode(...value.subarray(offset, offset + 8192));
+        }
       }
     } finally {
       reader.releaseLock();
     }
-    if (!binary) return null;
-    const result = `data:image/png;base64,${btoa(binary)}`;
+    if (!matchesRasterType(binary, mediaType)) return null;
     outcome = 'success';
-    return result;
+    return `data:${mediaType};base64,${btoa(binary)}`;
   } catch {
     if (timeout.aborted) outcome = 'timeout';
     return null;
@@ -232,19 +239,12 @@ export const GET = observeApiRoute('og', async (req: NextRequest) => {
   // A mark the site CSS-inverts (Leagues Cup: black ink) renders on a light
   // pill instead — satori cannot invert, and the true mark beats an emoji.
   const logoOnChip = !!competition?.logoInvert;
-  // The brand mark is guarded too, though it ships with the deploy: a
-  // protected preview answers /brand/*.png with 401 HTML, and an unguarded
-  // mark would turn every card on that deployment into an aborted render.
-  // The 1.5s timeout bounds what the self-round-trip can cost.
-  const markOrigin = process.env.VERCEL_ENV === 'production' ? 'https://www.scorearc.futbol' : req.nextUrl.origin;
-  const [crest, flag, cardLogo, mark] = await Promise.all([
-    liveImage(subject || champ ? safeCrest(searchParams.get('crest')) : null, 'og-crest'),
-    liveImage(!subject && champ && flagStyle ? flagUrl(champ) : null, 'og-flag'),
-    liveImage(!subject && !champ ? competition?.logo ?? null : null, 'og-logo'),
-    liveImage(generic ? null : `${markOrigin}/brand/scorearc-mark-512.png`, 'og-mark'),
-  ]);
-
-  return new ImageResponse(
+  const flag = !subject && champ && flagStyle ? flagUrl(champ) : null;
+  const requestedCrest = subject || champ ? searchParams.get('crest') : null;
+  const crest = safeCrest(requestedCrest);
+  const logo = !subject && !champ ? competition?.logo : null;
+  const primary = flag ?? crest ?? logo;
+  const renderCard = (image: string | null, usingFlag = false) => new ImageResponse(
     (
       <div
         lang={locale}
@@ -265,9 +265,9 @@ export const GET = observeApiRoute('og', async (req: NextRequest) => {
       >
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: 34 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
-            {mark && (
+            {!generic && (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={mark} alt="" width={64} height={64} />
+              <img src={process.env.SCOREARC_OG_MARK} alt="" width={64} height={64} />
             )}
             <div style={{ fontSize: 56, fontWeight: 800, color: '#ffffff', letterSpacing: -1 }}>
               ScoreArc
@@ -288,7 +288,7 @@ export const GET = observeApiRoute('og', async (req: NextRequest) => {
         {subject ? (
           <BigNameCard
             eyebrow={comp}
-            image={crest}
+            image={image}
             imageStyle={{ width: 108, height: 108, objectFit: 'contain' }}
             title={subject}
             titleBase={68}
@@ -297,9 +297,9 @@ export const GET = observeApiRoute('og', async (req: NextRequest) => {
         ) : champ ? (
           <BigNameCard
             eyebrow={t('og.predictedChampion')}
-            image={flag ?? crest}
+            image={image}
             imageStyle={
-              flag
+              usingFlag
                 ? { width: 132, height: 88, borderRadius: 8, objectFit: 'cover' }
                 : { width: 108, height: 108, objectFit: 'contain' }
             }
@@ -310,7 +310,7 @@ export const GET = observeApiRoute('og', async (req: NextRequest) => {
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
-              {cardLogo && (
+              {image && (
                 <div
                   style={{
                     display: 'flex',
@@ -323,7 +323,7 @@ export const GET = observeApiRoute('og', async (req: NextRequest) => {
                   }}
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={cardLogo} alt="" width={56} height={56} style={{ objectFit: 'contain' }} />
+                  <img src={image} alt="" width={56} height={56} style={{ objectFit: 'contain' }} />
                 </div>
               )}
               <div style={{ fontSize: nameSize(comp, 44), fontWeight: 700 }}>{comp}</div>
@@ -336,5 +336,26 @@ export const GET = observeApiRoute('og', async (req: NextRequest) => {
       </div>
     ),
     { width: 1200, height: 630 }
-  );
+  ).arrayBuffer().catch(() => null);
+
+  // ImageResponse renders asynchronously. Publish cache headers only after the
+  // complete PNG arrives. If decoding a remote asset fails, keep the text card.
+  async function renderWithImage(url: string, endpoint: ImageEndpoint) {
+    const image = await liveImage(url, endpoint);
+    return image ? renderCard(image, endpoint === 'og-flag') : null;
+  }
+  let png = primary ? await renderWithImage(primary, flag ? 'og-flag' : crest ? 'og-crest' : 'og-logo') : null;
+  const complete = !generic && (primary ? Boolean(png) : !requestedCrest);
+  if (!png && flag && crest) png = await renderWithImage(crest, 'og-crest');
+  if (!png) png = await renderCard(null);
+  if (!png) {
+    return new Response('Unable to render share card', {
+      status: 500, headers: { 'Cache-Control': 'no-store', 'Vercel-CDN-Cache-Control': 'no-store' },
+    });
+  }
+  return new Response(png, { headers: {
+    'Content-Type': 'image/png',
+    'Cache-Control': complete ? 'public, max-age=300' : 'no-store',
+    'Vercel-CDN-Cache-Control': complete ? 'public, s-maxage=86400, stale-while-revalidate=604800' : 'no-store',
+  } });
 });

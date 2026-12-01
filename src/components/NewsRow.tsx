@@ -1,6 +1,6 @@
 'use client';
 
-import { espnThumbnail } from '@/lib/espnThumbnail';
+import { imageThumbnail } from '@/lib/imageThumbnail';
 import type { NewsArticle } from '@/server/data/types';
 import { isSafeHttpsUrl } from '@/lib/providerUrls';
 import { trackEvent } from '@/lib/telemetry/client';
@@ -37,7 +37,7 @@ export default function NewsRow({
       {image &&
         (safeImage ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img className="dg-nwimg" src={espnThumbnail(safeImage, 320)} alt="" loading="lazy" referrerPolicy="no-referrer" />
+          <img className="dg-nwimg" src={imageThumbnail(safeImage, 320)} alt="" loading="lazy" referrerPolicy="no-referrer" />
         ) : (
           <span className="dg-nwimg" aria-hidden />
         ))}

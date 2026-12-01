@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -205,38 +205,35 @@ it('counts a late OG stream error and a cancelled stream once with partial bytes
   expect(healthEvents().map(e => [e.status, e.outcome, e.bytes])).toEqual([[200, 'body', 2], [200, 'cancelled', 0]]);
 });
 
-it('joins asset probes to the OG request and retains only bounded labels and outcomes', async () => {
+it('joins the failed flag and fallback crest reads to one OG request', async () => {
   const { GET } = await import('./og/route');
+  const png = readFileSync(new URL('../../../public/brand/scorearc-mark-512.png', import.meta.url));
   vi.stubGlobal('fetch', async (target: string) => {
-    if (target.includes('private-crest')) return new Response(null, { status: 404 });
-    if (target.includes('brand/')) return new Response('bad brand content', { headers: { 'content-type': 'text/html' } });
-    return new Response(null, { status: 200 });
+    if (target.includes('flagcdn.com')) return new Response(null, { status: 404 });
+    return new Response(png, { headers: { 'content-type': 'image/png' } });
   });
   const url = 'https://private-origin.test/api/og?compId=world-cup&champ=MEX&crest=https://a.espncdn.com/private-crest';
   await (await GET(new NextRequest(url))).arrayBuffer();
   const events = healthEvents();
   expect(events.filter(e => e.direction === 'inbound')).toHaveLength(1);
-  expect(events.filter(e => e.direction === 'outbound')).toHaveLength(3);
-  expect(events).toEqual(expect.arrayContaining([
-    expect.objectContaining({ endpoint: 'og-crest', dependency: 'espn_cdn', method: 'HEAD', status: 404, outcome: 'http_error' }),
-    expect.objectContaining({ endpoint: 'og-flag', method: 'HEAD', status: 200, outcome: 'success' }),
-    expect.objectContaining({ endpoint: 'og-mark', dependency: 'site_asset', method: 'GET', status: 200, outcome: 'body' }),
-  ]));
+  expect(events.filter(e => e.direction === 'outbound')).toEqual([
+    expect.objectContaining({ endpoint: 'og-flag', dependency: 'flagcdn', method: 'GET', status: 404, outcome: 'http_error' }),
+    expect.objectContaining({ endpoint: 'og-crest', dependency: 'espn_cdn', method: 'GET', status: 200, outcome: 'success', bytes: png.length }),
+  ]);
   expect(events.every(e => e.requestId && e.requestId === events[0].requestId)).toBe(true);
   expect(JSON.stringify(events)).not.toContain('private-');
 });
 
-it('reports allowed image redirects per host and refuses redirects from the local brand asset', async () => {
+it('reports allowed image redirects per host', async () => {
   const { GET } = await import('./og/route');
+  const png = readFileSync(new URL('../../../public/brand/scorearc-mark-512.png', import.meta.url));
   vi.stubGlobal('fetch', async (target: string) => {
     if (target.includes('private-crest')) return new Response(null, { status: 302, headers: { location: 'https://cdn.scorearc.futbol/crest.png' } });
-    if (target.includes('brand/')) return new Response(null, { status: 307, headers: { location: 'https://unknown.test/image.png' } });
-    return new Response(null);
+    return new Response(png, { headers: { 'content-type': 'image/png' } });
   });
   const url = 'https://example.test/api/og?compId=world-cup&subject=Player&crest=https://a.espncdn.com/private-crest';
   await (await GET(new NextRequest(url))).arrayBuffer();
   expect(healthEvents().filter(e => e.endpoint === 'og-crest').map(e => [e.dependency,e.status,e.outcome])).toEqual([
     ['espn_cdn',302,'success'], ['scorearc_cdn',200,'success'],
   ]);
-  expect(healthEvents().filter(e => e.endpoint === 'og-mark').map(e => [e.status,e.outcome])).toEqual([[307,'redirect']]);
 });
