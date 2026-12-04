@@ -657,10 +657,9 @@ export const COMPETITIONS: Record<string, Competition> = {
   // real one. Verified against ESPN's two standings groups and its
   // `apertura---quarterfinals` legs, 2026-11-15.
   //
-  // No logo: ESPN publishes none for this league. No news section: its feed
-  // returned general fútbol stories carrying no Liga MX Femenil tag (the first
-  // was about Manchester United), so it is left out of the tab and the digest
-  // until its articles can be attributed.
+  // The news feed returned general fútbol stories carrying no Liga MX Femenil
+  // tag (the first was about Manchester United), so it is left out of the tab
+  // and the digest until its articles can be attributed.
   'liga-mx-femenil': {
     id: 'liga-mx-femenil',
     name: 'Liga MX Femenil',
@@ -670,7 +669,9 @@ export const COMPETITIONS: Record<string, Competition> = {
     kind: 'club',
     category: 'women',
     teamStyle: 'crest',
-    emblem: '🇲🇽',
+    emblem: '⚽',
+    // ESPN has no logo for mex.w.1. Use the league site's square Apertura 2026 mark.
+    logo: 'https://d1ezr1jf3kzw59.cloudfront.net/images/favicons_femenil/faviconV2/favicon-96x96.png',
     // The league's own magenta, as Liga MX above wears its own white.
     accent: { base: '#e0409a', bright: '#f58cc4', soft: 'rgba(224,64,154,0.16)' },
     currentSeasonId: '2026-apertura',

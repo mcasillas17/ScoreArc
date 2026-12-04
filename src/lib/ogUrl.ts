@@ -4,7 +4,7 @@
  * and friends cache previews by exact URL: bump OG_VERSION whenever the card's
  * rendering changes, or shares keep showing the old art indefinitely.
  */
-export const OG_VERSION = '5';
+export const OG_VERSION = '6';
 export const OG_SIGNED_KEYS = ['champ', 'comp', 'compId', 'crest', 'locale', 'name', 'subject', 'v'] as const;
 export const MIN_OG_SIGNING_SECRET_LENGTH = 16;
 

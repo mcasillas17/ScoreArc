@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import nextConfig from '../next.config.mjs';
+import { COMPETITIONS } from '@/server/data/competitions';
 
 const redirects = nextConfig.redirects;
 const headers = nextConfig.headers;
@@ -54,6 +55,8 @@ describe('security headers', () => {
     const byKey = new Map(root!.headers.map((h) => [h.key, h.value]));
     const csp = byKey.get('Content-Security-Policy') ?? '';
 
+    const imageSources = csp.split('; ').find(directive => directive.startsWith('img-src '));
+    expect(imageSources?.split(' ')).toContain(COMPETITIONS['liga-mx-femenil'].logo);
     expect(csp).toContain('upgrade-insecure-requests');
     expect(csp).not.toContain("'unsafe-eval'");
   });
