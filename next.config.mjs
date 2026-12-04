@@ -26,7 +26,7 @@ const nextConfig = {
       "default-src 'self'",
       `script-src 'self' 'unsafe-inline'${isProd ? '' : " 'unsafe-eval'"} https://va.vercel-scripts.com`,
       "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: https://*.espncdn.com https://*.espn.com https://espnmedia-cdn.akamaized.net https://cdn.scorearc.futbol https://flagcdn.com https://r2.thesportsdb.com",
+      "img-src 'self' data: https://*.espncdn.com https://*.espn.com https://espnmedia-cdn.akamaized.net https://cdn.scorearc.futbol https://flagcdn.com https://r2.thesportsdb.com https://d1ezr1jf3kzw59.cloudfront.net/images/favicons_femenil/faviconV2/favicon-96x96.png",
       "media-src 'self' https://media.video-cdn.espn.com https://*.espn.com https://*.espncdn.com https://espnmedia-cdn.akamaized.net",
       "font-src 'self' data:",
       "connect-src 'self' https://vitals.vercel-insights.com https://va.vercel-scripts.com",

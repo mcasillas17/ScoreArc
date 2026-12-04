@@ -141,10 +141,11 @@ describe('bracket localization', () => {
   });
 
   it('labels the Femenil projection and explains two legs in Spanish', () => {
-    const edition = COMPETITIONS['liga-mx-femenil'].seasons['2026-apertura'];
+    const competition = COMPETITIONS['liga-mx-femenil'];
+    const edition = competition.seasons['2026-apertura'];
     const projected = [{ ...rounds[0], matches: rounds[0].matches.map(m => ({ ...m, id: 'proj-' + m.id })) }];
     render(<I18nProvider locale="es"><BracketInteractive rounds={projected} apiBase="/api/x/y" compId="liga-mx-femenil"
-      seasonId={edition.id} compShortName="Liga MX Femenil" seasonLabel={edition.label} emblem="🇲🇽"
+      seasonId={edition.id} compShortName={competition.shortName} seasonLabel={edition.label} emblem={competition.emblem} logo={competition.logo}
       shape={bracketShapeFor(edition)} predictionEnabled /></I18nProvider>);
     expect(screen.getByRole('tab', { name: 'Proyección' })).toBeDefined();
     expect(screen.getByText(/ida y vuelta/)).toBeDefined();

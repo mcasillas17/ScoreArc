@@ -44,8 +44,16 @@ describe('CompetitionMark', () => {
     const without = listCompetitions().filter((c) => !c.logo).map((c) => c.id);
     // gre.1's sole ESPN asset has a white ground baked in (no dark variant) —
     // the emblem carries it. Adding an id here requires a note in the config.
-    // ESPN publishes no mark at all for Liga MX Femenil.
-    expect(without).toEqual(['super-league-greece', 'liga-mx-femenil']);
+    expect(without).toEqual(['super-league-greece']);
+  });
+
+  it('uses the Femenil league mark and falls back to a football if it fails', () => {
+    const { logo, emblem, name } = COMPETITIONS['liga-mx-femenil'];
+    render(<CompetitionMark logo={logo} emblem={emblem} name={name} />);
+    const mark = screen.getByRole('img', { name });
+    expect(mark.getAttribute('src')).toContain('/favicons_femenil/');
+    fireEvent.error(mark);
+    expect(screen.getByRole('img', { name }).textContent).toBe('⚽');
   });
 
   // Inverting is for monochrome marks only — it would recolour a colour logo
