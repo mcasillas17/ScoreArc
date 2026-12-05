@@ -16,9 +16,13 @@ type resolvedSquadMember struct {
 }
 
 // Daily roster corrections can remove a few departed players, but losing more
-// than five at once is treated as a truncated upstream response and preserves
-// the last complete squad.
-const maxSquadMembershipShrink = 5
+// than five at once is treated as a truncated upstream response unless the
+// replacement is an edition-verified full squad (at least 18 players and at
+// least half the stored membership, allowing post-transfer-window trims).
+const (
+	maxSquadMembershipShrink = 5
+	minVerifiedTrimmedSquad  = 18
+)
 
 func (s *Store) ReplaceSquad(
 	ctx context.Context,
@@ -81,7 +85,9 @@ WHERE competition_id=$1 AND season_id=$2 AND team_id=$3`,
 	).Scan(&existingCount); err != nil {
 		return fmt.Errorf("count existing squad membership: %w", err)
 	}
-	if existingCount > len(resolved)+maxSquadMembershipShrink {
+	verified := len(editionVerified) > 0 && editionVerified[0]
+	plausibleTransferTrim := verified && len(resolved) >= minVerifiedTrimmedSquad && len(resolved)*2 >= existingCount
+	if existingCount > len(resolved)+maxSquadMembershipShrink && !plausibleTransferTrim {
 		return fmt.Errorf("%w: squad shrank from %d to %d players",
 			ErrPartialReplacement, existingCount, len(resolved))
 	}

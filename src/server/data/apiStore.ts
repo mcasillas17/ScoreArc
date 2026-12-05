@@ -258,7 +258,7 @@ export function createReaderDataStore(deps: ReaderDataDependencies): DataStore {
       const canonical = await canonicalTeam(rc, teamId);
       let loaded;
       try { loaded = await request(`${readerScopePath(rc)}/teams/${encodeURIComponent(canonical)}`, undefined, decodeReaderTeam,
-        { identity: 'team-season', matches: 'team-season', detail: 'team-season', standings: 'competition-season', squad: 'team-season', seasonStats: 'team-season' }, [], 0, { archiveRosters: rc.season.archiveRosters }); }
+        { identity: 'team-season', matches: 'team-season', detail: 'team-season', standings: 'competition-season', squad: 'team-season', seasonStats: 'team-season' }, [], 0, { archiveRosters: rc.season.publication === 'archive' }); }
       catch (error) { if (error instanceof ReaderFailure && error.status === 404) return null; throw error; }
       const { body, evidence } = loaded;
       if (requiresEditionEvidence(rc) && body.schedule.some(m => !datedInEdition(m.kickoff, rc.season))) throw new ReaderFailure('scope', false);

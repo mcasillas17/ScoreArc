@@ -149,6 +149,41 @@ it('rejects current-roster evidence for a historical World Cup squad', async () 
   await expect(store.getSquad(resolveSeason('world-cup', '2006')!, '448')).rejects.toMatchObject({ reason: 'metadata' });
 });
 
+it('requires edition-roster squad evidence on archived World Cup team profiles', async () => {
+  const scope = resolveSeason('world-cup', '2006')!;
+  const teamBody = {
+    team: { id: 'nat-arg', name: 'Argentina', abbr: 'ARG', crestUrl: null },
+    location: null, color: null, altColor: null, record: null, standing: null, standingSummary: null,
+    scheduleAvailability: { results: 'unavailable', upcoming: 'unavailable' },
+    squad: [], schedule: [],
+  };
+  const currentRosterTeam = harness(path => {
+    if (!path.includes('/teams/nat-arg')) return undefined;
+    const response = result(teamBody, {
+      identity: 'team-season', matches: 'team-season', detail: 'team-season',
+      standings: 'competition-season', squad: 'team-season', seasonStats: 'team-season',
+    });
+    response.resources.resources.matches = { ...resource('matches', 'team-season'), status: 'dormant', availability: 'unavailable', observedAt: null };
+    response.resources.resources.squad = { ...resource('squad', 'team-season'), status: 'dormant', availability: 'unavailable', observedAt: null };
+    return response;
+  });
+  await expect(currentRosterTeam.store.getTeam(scope, '202')).rejects.toMatchObject({ reason: 'metadata' });
+
+  const editionRosterTeam = harness(path => {
+    if (!path.includes('/teams/nat-arg')) return undefined;
+    const response = result(teamBody, {
+      identity: 'team-season', matches: 'team-season', detail: 'team-season',
+      standings: 'competition-season', squad: 'team-season', seasonStats: 'team-season',
+    });
+    response.resources.resources.matches = { ...resource('matches', 'team-season'), status: 'dormant', availability: 'unavailable', observedAt: null };
+    response.resources.resources.squad = { ...resource('squad', 'team-season'), derivation: 'edition-roster', status: 'dormant', availability: 'unavailable', observedAt: null };
+    return response;
+  });
+  const profile = await editionRosterTeam.store.getTeam(scope, '202');
+  expect(profile?.team.id).toBe('202');
+  expect(profile?.squad).toEqual([]);
+});
+
 it('retains the reader’s verified playoff match when its standings are unavailable', async () => {
   const scope = { ...rc, season: { ...rc.season, computedTables: undefined, playoffFormat: 'nwsl' as const } };
   const match = { id: rawMatch.id, round: 'quarterfinals', kickoff: rawMatch.kickoff,
