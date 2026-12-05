@@ -146,3 +146,66 @@ func TestVerifiedArchiveRosterEvidenceSurvivesUnrelatedUnfinalizedMatches(t *tes
 		}
 	}
 }
+
+func TestUnimportedArchiveEditionUsesEditionRosterDerivation(t *testing.T) {
+	now := time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC)
+	app := newTestApp(t, &fakeReaderStore{}, &fakeNewsReader{})
+	app.now = func() time.Time { return now }
+	for _, route := range []string{"squad", "team", "player"} {
+		scope := resourceScope{
+			freshnessScope: freshnessScope{Competition: "world-cup", Season: "2006", TeamID: "nat-arg"},
+			Route:          route,
+		}
+		if route == "player" {
+			scope.PlayerID = "019c0000-0000-7000-8000-000000000001"
+		}
+		out, _, err := app.resourceMap(scope, resourceSnapshot{CoreFound: true})
+		if err != nil {
+			t.Fatalf("%s: %v", route, err)
+		}
+		r, ok := out.Resources["squad"]
+		if !ok {
+			t.Fatalf("%s: missing squad resource in %+v", route, out.Resources)
+		}
+		if r.Derivation != "edition-roster" || r.Availability != "unavailable" || r.Status != "dormant" {
+			t.Errorf("%s: squad=%+v, want dormant/unavailable edition-roster", route, r)
+		}
+	}
+}
+
+func TestConcludedMatchDerivedCupSquadsStayDormantDespiteLegacyUnresolved(t *testing.T) {
+	now := time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC)
+	old := now.Add(-12 * 24 * time.Hour)
+	app := newTestApp(t, &fakeReaderStore{}, &fakeNewsReader{})
+	app.now = func() time.Time { return now }
+	proof := &collectionEvidence{ObservedAt: &old, RowCount: 28}
+	stats := aggregateEvidence{Count: 28, Known: 28, ObservedAt: &old, LatestAt: &old}
+
+	for _, route := range []string{"squad", "team", "player"} {
+		scope := resourceScope{
+			freshnessScope: freshnessScope{Competition: "leagues-cup", Season: "2026", TeamID: "mex-america"},
+			Route:          route,
+		}
+		if route == "player" {
+			scope.PlayerID = "019c0000-0000-7000-8000-000000000001"
+			stats.Count, stats.Known = 1, 1
+		}
+		out, _, err := app.resourceMap(scope, resourceSnapshot{
+			CoreFound: true, Unresolved: true, Squad: proof, Stats: stats,
+			Core: freshnessSnapshot{PollSucceededAt: &now, PollStatus: "ok"},
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", route, err)
+		}
+		if route != "player" {
+			sq := out.Resources["squad"]
+			if sq.Status != "dormant" || sq.Availability != "complete" {
+				t.Errorf("%s squad: got %+v, want dormant/complete", route, sq)
+			}
+		}
+		st := out.Resources["seasonStats"]
+		if st.Status != "dormant" || st.Availability != "complete" {
+			t.Errorf("%s seasonStats: got %+v, want dormant/complete", route, st)
+		}
+	}
+}

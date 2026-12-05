@@ -127,11 +127,18 @@ func editionResourceMap(now time.Time, season config.Season, scope resourceScope
 	if err != nil {
 		return resourceEnvelope{}, nil, err
 	}
-	dormant := (now.Before(start) || !now.Before(end)) && !snapshot.Unresolved
+	seasonDormant := now.Before(start) || !now.Before(end)
+	dormant := seasonDormant && !snapshot.Unresolved
 	out := resourceEnvelope{Version: 1, Resources: map[string]resourceMetadata{}}
 	resources := out.Resources
-	// Imported final rosters and their standings-backed entrant list are independent of match polling.
-	archiveRoster := season.Publication == "archive" && season.ArchiveRosters
+	// Archived editions always derive squad evidence from edition rosters, never
+	// current rosters; imported final rosters also keep standings-backed entrants
+	// dormant independently of match polling. Match-derived cups stop refreshing
+	// squads once SeasonBounds close (ingester/squad.go), so legacy unresolved
+	// participation must not leave concluded cup squads permanently stale.
+	archive := season.Publication == "archive"
+	archiveRoster := archive && season.ArchiveRosters
+	squadDormant := dormant || archive || (seasonDormant && season.MatchDerivedTeams())
 	identityScope := "competition-season"
 	if scope.TeamID != "" {
 		identityScope = "team-season"
@@ -231,13 +238,13 @@ func editionResourceMap(now time.Time, season config.Season, scope resourceScope
 		}
 		resources["identity"] = identity
 	}
-	if scope.Route == "squad" || scope.Route == "team" || (scope.Route == "player" && archiveRoster) {
+	if scope.Route == "squad" || scope.Route == "team" || (scope.Route == "player" && archive) {
 		derivation := "current-roster"
-		if archiveRoster {
+		if archive {
 			derivation = "edition-roster"
 		}
-		resources["squad"] = collectionResource(now, snapshot.Squad, 25*time.Hour, "team-season", derivation, dormant || archiveRoster)
-		resources["seasonStats"] = aggregateResource(now, snapshot.Stats, 25*time.Hour, "team-season", dormant || archiveRoster)
+		resources["squad"] = collectionResource(now, snapshot.Squad, 25*time.Hour, "team-season", derivation, squadDormant)
+		resources["seasonStats"] = aggregateResource(now, snapshot.Stats, 25*time.Hour, "team-season", squadDormant)
 		out.withholdRoster = scope.RequireRosterProof && resources["squad"].Availability == "unavailable"
 		if out.withholdRoster {
 			resources["seasonStats"] = unknownResource("team-season", "direct")
@@ -246,7 +253,7 @@ func editionResourceMap(now time.Time, season config.Season, scope resourceScope
 	}
 	if scope.Route == "player" {
 		resources["identity"] = identity
-		resources["seasonStats"] = aggregateResource(now, snapshot.Stats, 25*time.Hour, "player-season", dormant || archiveRoster)
+		resources["seasonStats"] = aggregateResource(now, snapshot.Stats, 25*time.Hour, "player-season", squadDormant)
 		resources["career"] = collectionResource(now, &collectionEvidence{ObservedAt: snapshot.Career.ObservedAt, RowCount: snapshot.Career.Count}, 32*24*time.Hour, "player", "direct", false)
 		if snapshot.Career.Count > maxPlayerCareer {
 			r := resources["career"]

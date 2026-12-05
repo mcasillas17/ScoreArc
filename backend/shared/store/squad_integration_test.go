@@ -217,6 +217,50 @@ func TestReplaceSquadRejectsImplausiblePartialPayload(t *testing.T) {
 	}
 }
 
+func TestReplaceSquadAllowsVerifiedTransferWindowTrim(t *testing.T) {
+	squadStore, pool := newIntegrationStore(t)
+	mustSeedTwoTeams(t, squadStore)
+	mustSeedSeason(t, pool)
+
+	members := make([]model.SquadMember, 38)
+	for index := range members {
+		members[index] = model.SquadMember{
+			SourceID: fmt.Sprintf("player-%02d", index),
+			FullName: fmt.Sprintf("Player %02d", index),
+		}
+	}
+	if err := squadStore.ReplaceSquad(
+		context.Background(), "premier-league", "2026-27", "eng-arsenal",
+		"espn", members, make(map[string]uuid.UUID), true,
+	); err != nil {
+		t.Fatalf("seed ReplaceSquad: %v", err)
+	}
+	// An unverified large shrink is still rejected.
+	if err := squadStore.ReplaceSquad(
+		context.Background(), "premier-league", "2026-27", "eng-arsenal",
+		"espn", members[:26], make(map[string]uuid.UUID), false,
+	); !errors.Is(err, ErrPartialReplacement) {
+		t.Fatalf("unverified shrink error = %v, want ErrPartialReplacement", err)
+	}
+	// A verified payload that drops below 18 or more than half is still rejected.
+	if err := squadStore.ReplaceSquad(
+		context.Background(), "premier-league", "2026-27", "eng-arsenal",
+		"espn", members[:17], make(map[string]uuid.UUID), true,
+	); !errors.Is(err, ErrPartialReplacement) {
+		t.Fatalf("verified truncation error = %v, want ErrPartialReplacement", err)
+	}
+	// An edition-verified post-window trim retaining >= 18 players and >= half succeeds.
+	if err := squadStore.ReplaceSquad(
+		context.Background(), "premier-league", "2026-27", "eng-arsenal",
+		"espn", members[:26], make(map[string]uuid.UUID), true,
+	); err != nil {
+		t.Fatalf("verified transfer trim failed: %v", err)
+	}
+	if got := countRows(t, pool, `SELECT count(*) FROM squad_membership`); got != 26 {
+		t.Fatalf("squad memberships = %d, want 26", got)
+	}
+}
+
 // Production writes as scorearc_ingester, including the tail DELETE that the
 // narrow squad_membership grant exists for.
 func TestReplaceSquadAsTheIngesterRole(t *testing.T) {
