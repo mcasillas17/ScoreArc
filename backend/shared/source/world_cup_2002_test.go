@@ -41,7 +41,7 @@ func archiveProvider(t *testing.T, capture archiveCapture, status map[string]int
 	client := espn.NewWithOptions(espn.Options{MaxAttempts: 1, HTTP: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests = append(requests, req.URL.String())
 		u := req.URL
-		if u.Scheme != "https" || u.Host != "site.api.espn.com" || u.RawQuery != "season=2002" || req.Method != http.MethodGet {
+		if u.Scheme != "https" || u.Host != "site.web.api.espn.com" || u.RawQuery != "season=2002" || req.Method != http.MethodGet {
 			t.Fatalf("unexpected archive request: %v", req)
 		}
 		var raw []byte

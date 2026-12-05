@@ -20,10 +20,15 @@ import (
 )
 
 // site is the base for the ESPN "site API" soccer endpoints (scoreboard,
-// summary, statistics). Standings live on a different host — see
-// StandingsURL. Ported from endpoints.ts's `site(slug)`.
-const site = "https://site.api.espn.com/apis/site/v2/sports/soccer"
-const webCommonBase = "https://site.web.api.espn.com/apis/common/v3/sports/soccer"
+// summary, statistics, roster, news). We use site.web.api.espn.com rather than
+// Akamai-fronted site.api.espn.com because Akamai rejects Fly.io IAD egress
+// with 403 while site.web.api.espn.com serves identical payloads from ESPN's
+// direct host (same as webCommonBase). Standings live on the v2 path below.
+const (
+	siteHost      = "https://site.web.api.espn.com"
+	site          = siteHost + "/apis/site/v2/sports/soccer"
+	webCommonBase = siteHost + "/apis/common/v3/sports/soccer"
+)
 
 // ScoreboardURL mirrors endpoints.ts's scoreboardUrl(slug, range?).
 // datesRange is ESPN's `dates` query param (e.g. "20260611-20260712");
@@ -45,9 +50,9 @@ func ScoreboardURLWithLimit(slug, datesRange string, limit int) string {
 }
 
 // StandingsURL mirrors endpoints.ts's standingsUrl(slug). Standings live on
-// the v2 (non-site) API host, unlike the other endpoints.
+// the v2 (non-site) API path, unlike the other endpoints.
 func StandingsURL(slug string, seasonYear ...int) string {
-	base := fmt.Sprintf("https://site.api.espn.com/apis/v2/sports/soccer/%s/standings", slug)
+	base := fmt.Sprintf("%s/apis/v2/sports/soccer/%s/standings", siteHost, slug)
 	if len(seasonYear) > 0 {
 		return fmt.Sprintf("%s?season=%d", base, seasonYear[0])
 	}

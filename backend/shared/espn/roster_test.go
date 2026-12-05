@@ -19,7 +19,7 @@ func loadRosterFixture(t *testing.T) []byte {
 }
 
 func TestTeamRosterURL(t *testing.T) {
-	want := "https://site.api.espn.com/apis/site/v2/sports/soccer/mex.1/teams/227/roster"
+	want := "https://site.web.api.espn.com/apis/site/v2/sports/soccer/mex.1/teams/227/roster"
 	if got := TeamRosterURL("mex.1", "227"); got != want {
 		t.Fatalf("TeamRosterURL = %s, want %s", got, want)
 	}
