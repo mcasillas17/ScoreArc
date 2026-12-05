@@ -60,7 +60,7 @@ func TestNewsServiceCachesBySlugAndExpires(t *testing.T) {
 	if client.calls.Load() != 1 || len(first) != 1 || len(second) != 1 {
 		t.Fatalf("calls=%d first=%+v second=%+v", client.calls.Load(), first, second)
 	}
-	if client.lastURL != "https://site.api.espn.com/apis/site/v2/sports/soccer/fifa.world/news" {
+	if client.lastURL != "https://site.web.api.espn.com/apis/site/v2/sports/soccer/fifa.world/news" {
 		t.Fatalf("last URL = %q", client.lastURL)
 	}
 

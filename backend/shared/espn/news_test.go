@@ -8,7 +8,7 @@ import (
 func TestNewsURL(t *testing.T) {
 	t.Parallel()
 	got := NewsURL("fifa.world")
-	want := "https://site.api.espn.com/apis/site/v2/sports/soccer/fifa.world/news"
+	want := "https://site.web.api.espn.com/apis/site/v2/sports/soccer/fifa.world/news"
 	if got != want {
 		t.Fatalf("NewsURL() = %q, want %q", got, want)
 	}

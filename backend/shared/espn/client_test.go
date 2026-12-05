@@ -196,3 +196,21 @@ func TestScoreboardURLWithLimit(t *testing.T) {
 		t.Fatalf("url=%q", got)
 	}
 }
+
+func TestSiteEndpointsUseDirectWebAPIHost(t *testing.T) {
+	t.Parallel()
+	cases := map[string]string{
+		"scoreboard":          ScoreboardURL("eng.1", "202612"),
+		"scoreboardWithLimit": ScoreboardURLWithLimit("eng.1", "202612", 1000),
+		"standings":           StandingsURL("eng.1", 2026),
+		"summary":             SummaryURL("eng.1", "401879237"),
+		"statistics":          StatisticsURL("eng.1", 2026),
+		"roster":              TeamRosterURL("eng.1", "359"),
+		"news":                NewsURL("eng.1"),
+	}
+	for name, rawURL := range cases {
+		if !strings.HasPrefix(rawURL, "https://site.web.api.espn.com/") {
+			t.Errorf("%s = %q, want https://site.web.api.espn.com/ prefix", name, rawURL)
+		}
+	}
+}
