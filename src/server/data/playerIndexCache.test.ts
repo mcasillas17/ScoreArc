@@ -3,7 +3,6 @@ import { resolveSeason } from './competitions';
 import { competitionPlayerIndex, loadPlayerBySlug } from './playerIndex';
 import { espnIndexSources, rosterObservedAt } from './playerIndexCache';
 import { createSelectedDataStore } from './sourceSelection';
-import { createDataStore } from './store';
 import { TtlCache } from './cache';
 import { withHealthContext } from '@/lib/telemetry/http';
 import { ReaderFailure } from './readerTransport';
@@ -102,35 +101,30 @@ it('keeps shared entrants scoped to the edition and ordinary ESPN source', async
   try {
     vi.resetModules();
     const { espnDataStore, createDataStore } = await import('./store');
-    const control = createSelectedDataStore({ source: 'compare', comparePercent: 0, espn: espnDataStore,
-      reader: () => { throw Error('control opened a reader'); } });
-    expect(await control.getEditionTeams(edition)).toEqual([clubs[0]]);
+    expect(await espnDataStore.getEditionTeams(edition)).toEqual([clubs[0]]);
     await expect(espnDataStore.getEditionTeams(archive)).rejects.toThrow();
     fetcher.mockResolvedValueOnce(Response.json(table(2022, clubs[1])));
     expect(await espnDataStore.getEditionTeams(archive)).toEqual([clubs[1]]);
     expect(fetcher).toHaveBeenCalledTimes(3);
     // A budgeted ESPN attempt must still see its own source, even when the
-    // control recently published a successful answer to the same question.
+    // ordinary ESPN store recently published a successful answer to the same question.
     const strict = createDataStore({ cache: new TtlCache(), propagateUnavailable: true,
       fetchJson: async () => table(2026, clubs[1]) });
     const reader = { ...strict, getEditionTeams: async () => { throw new ReaderFailure('unavailable'); } };
-    for (const source of ['compare', 'reader'] as const) {
-      const selected = createSelectedDataStore({ source, espn: espnDataStore, comparePercent: 100,
-        reader: () => reader, fallback: () => strict });
-      expect(await selected.getEditionTeams(edition)).toEqual([clubs[1]]);
-    }
+    const selected = createSelectedDataStore({ source: 'reader', espn: espnDataStore,
+      reader: () => reader, fallback: () => strict });
+    expect(await selected.getEditionTeams(edition)).toEqual([clubs[1]]);
   } finally { vi.unstubAllGlobals(); }
 });
 
-it('shares the directory with another instance’s unsampled profile lookup and rechecks the entrants', async () => {
+it('shares the directory with another instance’s profile lookup and rechecks the entrants', async () => {
   const first = espn(), second = espn();
   const directory = await competitionPlayerIndex(rc, first.source);
   expect(first.store.getSquad).toHaveBeenCalledTimes(2);
   expect(directory.byProvider.get('11')).toBe('alex-c1');
   expect(directory.byProvider.get('21')).toBe('alex-c2');
   expect(directory.directory.players).toHaveLength(3);
-  const control = createSelectedDataStore({ source: 'compare', espn: second.source, reader: () => { throw Error('unexpected'); }, comparePercent: 0 });
-  await loadPlayerBySlug(rc, 'transfer', control);
+  await loadPlayerBySlug(rc, 'transfer', second.source);
   expect(second.store.getEditionTeams).toHaveBeenCalledOnce();
   expect(second.store.getSquad).not.toHaveBeenCalled();
   expect(second.store.getPlayer).toHaveBeenCalledWith(rc, '12', '1', undefined);
@@ -340,16 +334,12 @@ it('never fills from an abandoned caller or turns an empty club into a verified 
   await expect(loadPlayerBySlug(rc, 'unknown', source)).rejects.toThrow(/roster/);
 });
 
-it('forwards the early overview only on ordinary ESPN and unsampled control reads', async () => {
+it('forwards the early overview only on ordinary ESPN reads, not reader fallback', async () => {
   const baseline = espn(), reader = espn();
   espnIndexSources.delete(reader.source);
   const overview = vi.fn();
-  for (const comparePercent of [0, 100]) {
-    const selected = createSelectedDataStore({ source: 'compare', comparePercent, espn: baseline.source, reader: () => reader.source });
-    await loadPlayerBySlug(rc, 'transfer', selected, undefined, overview);
-    const expected = [rc, '12', '1', undefined];
-    expect(baseline.store.getPlayer).toHaveBeenLastCalledWith(...(comparePercent === 0 ? [...expected, overview] : expected));
-  }
+  await loadPlayerBySlug(rc, 'transfer', baseline.source, undefined, overview);
+  expect(baseline.store.getPlayer).toHaveBeenLastCalledWith(rc, '12', '1', undefined, overview);
   reader.store.getEditionTeams.mockRejectedValue(new ReaderFailure('unavailable'));
   const fallback = createSelectedDataStore({ source: 'reader', espn: baseline.source, reader: () => reader.source });
   await loadPlayerBySlug(rc, 'transfer', fallback, undefined, overview);
@@ -365,34 +355,14 @@ it('preserves transfer precedence after standings reorder without re-reading ros
   expect(store.getSquad).toHaveBeenCalledTimes(2);
 });
 
-it('continues to compare real roster reads on a sample and in the budgeted reader fallback', async () => {
+it('reads real rosters in the budgeted reader fallback instead of reusing the persistent ESPN index', async () => {
   const baseline = espn(), reader = espn();
   await competitionPlayerIndex(rc, baseline.source);
-  baseline.store.getSquad.mockClear();
-  const sample = createSelectedDataStore({ source: 'compare', espn: baseline.source, reader: () => reader.source, comparePercent: 100 });
-  await competitionPlayerIndex(rc, sample);
-  expect(reader.store.getSquad).toHaveBeenCalledTimes(2);
-  expect(baseline.store.getSquad).toHaveBeenCalledTimes(2);
-
   baseline.store.getSquad.mockClear();
   reader.store.getEditionTeams.mockRejectedValue(new ReaderFailure('unavailable'));
   const selected = createSelectedDataStore({ source: 'reader', espn: baseline.source, reader: () => reader.source });
   await competitionPlayerIndex(rc, selected);
   expect(baseline.store.getSquad).toHaveBeenCalledTimes(2);
-});
-
-it('reports the failed ESPN control read even when the directory can display other clubs', async () => {
-  const store = createDataStore({ cache: new TtlCache(), fetchJson: async () => { throw Error('unexpected'); },
-    loadSquad: async (_rc, id) => id === '1' ? [athlete('11', 'Alex')] : [],
-  });
-  const source = { ...store, getEditionTeams: async () => clubs };
-  espnIndexSources.add(source);
-  const events = vi.fn();
-  const control = createSelectedDataStore({ source: 'compare', espn: source, reader: () => { throw Error('unexpected'); },
-    comparePercent: 0, onComparison: events });
-  expect((await competitionPlayerIndex(rc, control)).directory.teamsWithRoster).toBe(1);
-  expect(events).toHaveBeenCalledWith(expect.objectContaining({ endpoint: 'getSquad', outcome: 'control_error', espnError: 'partial' }));
-  expect(dataCache.size).toBe(0);
 });
 
 it('joins a cache-initiated refresh even when the local age still looks fresh', async () => {

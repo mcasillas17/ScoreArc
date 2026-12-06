@@ -3,7 +3,7 @@ import { unstable_cache } from 'next/cache';
 import { cachedCurrentPlayer, PLAYER_PROFILE_TTL } from './playerProfileCache';
 import { configuredDataStore } from './configuredStore';
 import { healthContext, type DependencyFault } from '@/lib/telemetry/http';
-import { comparisonFault } from './readerComparison';
+import { dependencyFault } from './httpHealth';
 import { espnIndexSources, rosterObservedAt, rosterFreshMs } from './playerIndexCache';
 import { ReaderFailure } from './readerTransport';
 import { providerReference } from './readerIdentity';
@@ -139,7 +139,7 @@ function optionalEspnDependencies(cache: TtlCache<unknown>, key: string) {
   return {
     get failure() { return failure; },
     unavailable(error: unknown) {
-      failure ??= comparisonFault(error);
+      failure ??= dependencyFault(error);
       healthContext().onDependencyFailure?.('espn', failure);
       return null;
     },
@@ -589,11 +589,11 @@ export function createDataStore(deps: DataDeps): DataStore {
         return squad;
       } catch (error) {
         if (freshness) {
-          healthContext().onDependencyFailure?.('espn', comparisonFault(error));
+          healthContext().onDependencyFailure?.('espn', dependencyFault(error));
           throw error;
         }
         if (deps.propagateUnavailable || rc.season.publication === 'archive') throw error;
-        healthContext().onDependencyFailure?.('espn', comparisonFault(error));
+        healthContext().onDependencyFailure?.('espn', dependencyFault(error));
         return [];
       }
     },
@@ -644,7 +644,7 @@ export function createDataStore(deps: DataDeps): DataStore {
           signal?.throwIfAborted();
           const squad = await loadSquad(rc, team.id, asOfDate, signal).catch(error => {
             if (!missingArchiveRoster(rc, error)) throw error;
-            healthContext().onDependencyFailure?.('espn', comparisonFault(error));
+            healthContext().onDependencyFailure?.('espn', dependencyFault(error));
             return [];
           });
           const player = squad.find(row => row.id === athleteId);
@@ -752,7 +752,7 @@ export function createDataStore(deps: DataDeps): DataStore {
           // Published matches stand on their own. A projection requires the table.
           const published = mapBracket(raw, rc.season.playoffFormat);
           if (published.length) {
-            healthContext().onDependencyFailure?.('espn', comparisonFault(error));
+            healthContext().onDependencyFailure?.('espn', dependencyFault(error));
             return published;
           }
           throw error;
@@ -813,7 +813,6 @@ export const dataStore: DataStore = configuredDataStore({
   espn: espnDataStore,
   env: process.env,
   onFallback: reason => trackReaderFallback(reason),
-  onComparison: event => console.info(JSON.stringify({ event: 'scorearc_reader_comparison', ...event })),
   fallback: ({ signal, budget }) => createDataStore({
     propagateUnavailable: true,
     cache: espnCache,

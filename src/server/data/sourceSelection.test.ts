@@ -79,6 +79,8 @@ it('keeps reader configuration inert while disabled, including malformed unused 
     const store = configuredDataStore({ espn, fallback: () => espn, env, fetch: async () => { calls++; throw new Error('must not request'); } });
     expect(store).toBe(espn); await store.getStandings(rc); await store.getNews(rc);
   }
+  expect(() => configuredDataStore({ espn, fallback: () => espn, env: { SCOREARC_DATA_SOURCE: 'compare', SCOREARC_READER_ORIGIN: 'https://reader.example' } }))
+    .toThrow('Invalid SCOREARC_DATA_SOURCE');
   expect(calls).toBe(0);
 });
 
