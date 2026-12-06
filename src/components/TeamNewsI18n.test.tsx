@@ -196,6 +196,15 @@ describe('Spanish team and news surfaces', () => {
     expect(headerProfile).not.toHaveProperty('schedule');
   });
 
+  it('rejects low-contrast club colours below WCAG AA 4.5:1 while keeping readable accents', () => {
+    const lowContrast = { ...profile, color: '#ef0107', altColor: '#111111' } as unknown as TeamProfile;
+    const lowHtml = renderToStaticMarkup(<TeamHeader profile={lowContrast} teamStyle="crest" locale="en" />);
+    expect(lowHtml).not.toContain('#ef0107');
+
+    const highHtml = renderToStaticMarkup(<TeamHeader profile={profile} teamStyle="crest" locale="en" />);
+    expect(highHtml).toContain('#ffff91');
+  });
+
   it('omits an invalid published timestamp without throwing', () => {
     const html = renderSpanish(
       <NewsList articles={[{ ...articles[0], published: 'not-a-date' }]} />,

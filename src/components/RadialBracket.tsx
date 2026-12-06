@@ -937,7 +937,7 @@ function FallbackDisc({
   ringWidth: number;
 }) {
   return (
-    <g aria-label={abbr}>
+    <g role="img" aria-label={abbr}>
       <circle cx={x} cy={y} r={r} fill="#16161c" stroke={ringStroke} strokeWidth={ringWidth} />
       <text
         x={x}
@@ -1000,7 +1000,7 @@ function OuterTeam({
       onClick={interactive ? onClick : undefined}
       onKeyDown={interactive ? activate(onClick) : undefined}
       tabIndex={interactive ? 0 : undefined}
-      role={interactive ? 'button' : undefined}
+      role={interactive ? 'button' : 'img'}
     >
       {label && <circle cx={node.x} cy={node.y} r={node.discR} fill="transparent" stroke="transparent" strokeWidth={24} vectorEffect="non-scaling-stroke" />}
       {teamStyle === 'crest' ? (

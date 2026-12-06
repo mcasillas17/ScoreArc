@@ -19,6 +19,7 @@ function Row({ s, teamStyle, lig, teamBase }: { s: Standing; teamStyle: TeamStyl
       <span className="ll-rank">{s.rank}</span>
       <TeamBadge team={s.team} size={26} style={teamStyle} href={teamHref(teamBase, s.team)} />
       <LadderTeamName team={s.team} />
+      <span className="lz-pl">{s.played}</span>
       <span className="ll-gd">{fmtGD(s.goalDifference)}</span>
       <span className="ll-pts">{s.points}</span>
     </div>
@@ -55,6 +56,14 @@ export default function LeagueLadder({
           )}
         </div>
         <div className="ll-right">
+          <div className="ll-head" aria-hidden="true">
+            <span className="ll-head-rank">#</span>
+            <span />
+            <span className="ll-head-team">{t('standings.team')}</span>
+            <span className="ll-head-num" title={t('standings.matchesPlayedTooltip')}>{t('standings.matchesPlayedAbbreviation')}</span>
+            <span className="ll-head-num" title={t('standings.goalDifferenceTooltip')}>{t('standings.goalDifferenceAbbreviation')}</span>
+            <span className="ll-head-num ll-head-pts" title={t('standings.pointsTooltip')}>{t('standings.pointsAbbreviation')}</span>
+          </div>
           {/* Before kick-off there is no cut to draw. Rendering the bands anyway
               leaves a labelled "Quarterfinals" header over zero rows and an
               "Out" header numbered from the config (e.g. 9-18) sitting above

@@ -180,15 +180,31 @@ export default function TeamSearch({
         <span className="sr-only">
           {t('teams.search')}
         </span>
-        <input
-          type="search"
-          className="ts-input"
-          value={query}
-          onChange={(event) => updateQuery(event.target.value)}
-          autoComplete="off"
-          placeholder={t('teams.search')}
-          aria-describedby="ts-count"
-        />
+        <span className="ts-search-wrap">
+          <svg className="ts-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+          <input
+            type="search"
+            className="ts-input"
+            value={query}
+            onChange={(event) => updateQuery(event.target.value)}
+            autoComplete="off"
+            placeholder={t('teams.search')}
+            aria-describedby="ts-count"
+          />
+          {query && (
+            <button
+              type="button"
+              className="ts-clear"
+              aria-label={t('common.close')}
+              onClick={() => updateQuery('')}
+            >
+              ×
+            </button>
+          )}
+        </span>
       </label>
 
       <p className="ts-count" id="ts-count" aria-live="polite">

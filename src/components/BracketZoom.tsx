@@ -139,7 +139,7 @@ children }: { children: React.ReactNode }) {
         </div>
       </div>
 
-      <div className="bz-controls" aria-label={t('bracket.zoom')}>
+      <div className="bz-controls" role="group" aria-label={t('bracket.zoom')}>
         <button type="button" data-ux-action="bracket-zoom-out" onClick={() => zoomBtn(1 / 1.4)} aria-label={t('bracket.zoomOut')} disabled={!zoomed}>
           −
         </button>

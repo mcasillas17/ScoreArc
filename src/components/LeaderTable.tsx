@@ -50,7 +50,7 @@ export default function LeaderTable({
         </thead>
         <tbody>
           {(limit ? leaders.slice(0, limit) : leaders).map((s) => (
-            <tr key={`${s.rank}-${s.player}`} className={s.rank === 1 ? "row-qualify" : ""}>
+            <tr key={`${s.rank}-${s.player}`} className={s.rank === 1 ? "row-leader" : ""}>
               <td className="rank-cell">{s.rank}</td>
               <td className="team-cell">
                 <PlayerName

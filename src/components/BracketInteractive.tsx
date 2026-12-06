@@ -65,7 +65,7 @@ function ThirdPlaceMini({ rounds }: { rounds: BracketRound[] }) {
     );
   };
   return (
-    <div className="tp-mini" aria-label={t('bracket.thirdPlaceMatch')}>
+    <div className="tp-mini" role="region" aria-label={t('bracket.thirdPlaceMatch')}>
       <span className="tp-label">🥉 {t('round.thirdPlace')}</span>
       <Side abbr={m.home.abbr} name={m.home.name} />
       <span className="tp-score">

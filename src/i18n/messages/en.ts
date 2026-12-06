@@ -418,6 +418,8 @@ export const en = {
   'nav.main': 'Main',
   'nav.openWheel': 'Open navigation',
   'nav.closeWheel': 'Close navigation',
+  'nav.switchLanguage': 'Cambiar a español',
+  'nav.switchLanguageCode': 'ES',
   'nav.pin': 'Keep the dial open',
   'nav.unpin': 'Let the dial close',
   'nav.dialHint': 'Scroll or drag to turn the dial',

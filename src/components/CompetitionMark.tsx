@@ -36,8 +36,9 @@ export default function CompetitionMark({
       <span
         className="cm-mark cm-mark--emblem"
         style={{ height: size, minWidth: size, fontSize: Math.round(size * 0.82) }}
-        role="img"
-        aria-label={name}
+        role={name ? 'img' : undefined}
+        aria-label={name || undefined}
+        aria-hidden={name ? undefined : true}
       >
         {emblem}
       </span>
@@ -50,8 +51,11 @@ export default function CompetitionMark({
       className="cm-mark"
       src={size <= 32 ? imageThumbnail(logo, 96) : logo}
       alt={name}
+      width={size}
+      height={size}
       style={{ height: size, maxWidth: size * 2.8, filter: logoInvert ? 'invert(1)' : undefined }}
       loading="lazy"
+      decoding="async"
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
     />

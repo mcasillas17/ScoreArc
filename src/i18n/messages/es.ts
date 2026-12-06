@@ -406,6 +406,8 @@ export const es = {
   'nav.main': 'Principal',
   'nav.openWheel': 'Abrir navegación',
   'nav.closeWheel': 'Cerrar navegación',
+  'nav.switchLanguage': 'Switch to English',
+  'nav.switchLanguageCode': 'EN',
   'nav.pin': 'Mantener el dial abierto',
   'nav.unpin': 'Dejar que el dial se cierre',
   'nav.dialHint': 'Desliza o arrastra para girar el dial',

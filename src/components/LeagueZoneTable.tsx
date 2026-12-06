@@ -61,6 +61,14 @@ export default function LeagueZoneTable({
           </div>
         </div>
         <div className="ll-right">
+          <div className={`ll-head lz-head${started ? '' : ' lz-head--preseason'}`} aria-hidden="true">
+            {started ? <span className="ll-head-rank">#</span> : null}
+            <span />
+            <span className="ll-head-team">{t('standings.team')}</span>
+            <span className="ll-head-num" title={t('standings.matchesPlayedTooltip')}>{t('standings.matchesPlayedAbbreviation')}</span>
+            <span className="ll-head-num" title={t('standings.goalDifferenceTooltip')}>{t('standings.goalDifferenceAbbreviation')}</span>
+            <span className="ll-head-num ll-head-pts" title={t('standings.pointsTooltip')}>{t('standings.pointsAbbreviation')}</span>
+          </div>
           {bands.map((b) => (
             <div
               key={`${b.kind}-${b.from}`}

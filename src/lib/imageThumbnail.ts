@@ -1,6 +1,6 @@
 // Fixed renditions let the browser reuse the same team artwork in tables,
 // SVGs and lists. Preserve pre-sized, signed and unrecognized URLs verbatim.
-const espn = /^https:\/\/a\.espncdn\.com(\/i\/(?:team|league)logos\/soccer\/500(?:-dark)?\/\d+\.png|\/i\/teamlogos\/countries\/500\/[a-z]+\.png|\/i\/headshots\/soccer\/players\/full\/\d+\.png|\/photo\/\d{4}\/\d{4}\/[\w.-]+\.jpg)$/;
+const espn = /^https:\/\/a\.espncdn\.com(\/i\/(?:team|league)logos\/soccer\/500(?:-dark)?\/\d+\.png|\/i\/teamlogos\/countries\/500\/[a-z]+\.png|\/i\/headshots\/soccer\/players\/full\/\d+\.png|\/photo\/\d{4}\/\d{4}\/[\w.-]+\.(?:jpg|jpeg|png))$/i;
 const sportsDbBadge = /^https:\/\/r2\.thesportsdb\.com\/images\/media\/(?:team|league)\/badge\/[\w-]+\.png$/;
 const mirroredCrest = /^https:\/\/cdn\.scorearc\.futbol\/teams\/[\w-]+$/;
 const newsStill = /^https:\/\/espnmedia-cdn\.akamaized\.net\/espn\/media\/common\/(?:[\w-]+\/)*[\w-]+\.jpg$/i;
