@@ -93,3 +93,90 @@ it('selects the source for edition membership and preserves a failed fallback', 
   espn.getEditionTeams = async () => { throw new Error('incomplete edition'); };
   await expect(store.getEditionTeams(rc)).rejects.toThrow('incomplete edition');
 });
+
+describe('flag-driven direct traffic split', () => {
+  it('routes each top-level operation dynamically to ESPN or Reader once per operation', async () => {
+    const espn = stub('espn');
+    const reader = stub('reader');
+    let readerCreated = 0;
+    let flagCalls = 0;
+    let useReader = false;
+
+    const store = createSelectedDataStore({
+      source: 'flag',
+      espn,
+      reader: () => { readerCreated++; return reader; },
+      resolveReader: async () => { flagCalls++; return useReader; },
+    });
+
+    // When flag is false: zero reader calls and raw ESPN store semantics inside operation.
+    const espnResult = await runDataOperation(store, async source => {
+      expect(isSelectedDataStore(source)).toBe(false);
+      expect(isReaderOperationStore(source)).toBe(false);
+      const [tables, teams] = await Promise.all([source.getStandings(rc), source.getEditionTeams(rc)]);
+      return { table: tables[0].id, team: teams[0].name };
+    });
+    expect(espnResult).toEqual({ table: 'espn', team: 'espn' });
+    expect(readerCreated).toBe(0);
+    expect(flagCalls).toBe(1);
+
+    // Flip flag to true without rebuilding store: whole joined operation uses Reader once.
+    useReader = true;
+    const readerResult = await runDataOperation(store, async source => {
+      expect(isSelectedDataStore(source)).toBe(true);
+      expect(isReaderOperationStore(source)).toBe(true);
+      const [tables, teams] = await Promise.all([source.getStandings(rc), source.getEditionTeams(rc)]);
+      return { table: tables[0].id, team: teams[0].name };
+    });
+    expect(readerResult).toEqual({ table: 'reader', team: 'reader' });
+    expect(readerCreated).toBe(1);
+    expect(flagCalls).toBe(2);
+
+    // Eligible Reader failure falls back once to ESPN.
+    reader.getStandings = async () => { throw new ReaderFailure('stale'); };
+    let fallbacks = 0;
+    const withFallback = createSelectedDataStore({
+      source: 'flag',
+      espn,
+      reader: () => reader,
+      resolveReader: async () => true,
+      onFallback: () => { fallbacks++; },
+    });
+    expect((await withFallback.getStandings(rc))[0].id).toBe('espn');
+    expect(fallbacks).toBe(1);
+  });
+
+  it('wires FLAGS in configuredDataStore while keeping SCOREARC_DATA_SOURCE=espn as an emergency override', async () => {
+    const { configuredDataStore } = await import('./configuredStore');
+    const espn = stub('espn');
+    let resolved = 0;
+
+    // Explicit espn overrides FLAGS (instant kill switch, ignores unused origin).
+    const override = configuredDataStore({
+      espn,
+      fallback: () => espn,
+      env: { FLAGS: 'vf_server_test', SCOREARC_DATA_SOURCE: 'espn', SCOREARC_READER_ORIGIN: 'http://unsafe' },
+      resolveReaderFlag: async () => { resolved++; return true; },
+    });
+    expect(override).toBe(espn);
+    await override.getStandings(rc);
+    expect(resolved).toBe(0);
+
+    // Explicit flag mode without FLAGS fails loudly.
+    expect(() => configuredDataStore({
+      espn,
+      fallback: () => espn,
+      env: { SCOREARC_DATA_SOURCE: 'flag', SCOREARC_READER_ORIGIN: 'https://reader.example' },
+    })).toThrow('FLAGS');
+
+    // FLAGS + origin with unset SCOREARC_DATA_SOURCE activates dynamic flag routing.
+    const dynamic = configuredDataStore({
+      espn,
+      fallback: () => espn,
+      env: { FLAGS: 'vf_server_test', SCOREARC_READER_ORIGIN: 'https://reader.example' },
+      resolveReaderFlag: async () => { resolved++; return false; },
+    });
+    expect((await dynamic.getStandings(rc))[0].id).toBe('espn');
+    expect(resolved).toBe(1);
+  });
+});

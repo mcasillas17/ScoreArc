@@ -1,11 +1,14 @@
+import { httpHealthEnabled, withHealthContext, type HealthContext } from '@/lib/telemetry/http';
 import type { CompetitionSeason } from './competitions';
+import type { ReaderTrafficResolver } from './readerTrafficFlag';
 import type { DataStore } from './store';
 import { abortable } from './scoreboardWindow';
 import { createRequestBudget, ReaderFailure, type ReaderFailureReason, type RequestBudget } from './readerTransport';
 
 export interface SourceContext { signal: AbortSignal; budget: RequestBudget }
 interface SelectionDependencies {
-  source?: 'espn' | 'reader';
+  source?: 'espn' | 'reader' | 'flag';
+  resolveReader?: ReaderTrafficResolver;
   espn: DataStore;
   reader: (ctx: SourceContext) => DataStore;
   fallback?: (ctx: SourceContext) => DataStore;
@@ -14,6 +17,7 @@ interface SelectionDependencies {
   readerTimeoutMs?: number;
   totalTimeoutMs?: number;
   onFallback?: (reason: ReaderFailureReason) => void;
+  onReaderResource?: HealthContext['onReaderResource'];
 }
 type Endpoint = Exclude<keyof DataStore, 'getNews'>;
 type Read = <T>(method: Endpoint, rc: CompetitionSeason, args: (string | number | undefined)[],
@@ -59,9 +63,18 @@ export async function runDataOperation<S extends object, T>(store: S, callback: 
 }
 
 export function createSelectedDataStore(deps: SelectionDependencies): DataStore {
-  if (deps.source !== 'reader') return deps.espn;
+  if (deps.source !== 'reader' && deps.source !== 'flag') return deps.espn;
+  if (deps.source === 'flag' && !deps.resolveReader) throw new Error('resolveReader is required for flag source');
   const run: Runner = async (callback, caller, maxConcurrent) => {
     caller?.throwIfAborted();
+    if (deps.source === 'flag') {
+      const useReader = await deps.resolveReader!(caller);
+      caller?.throwIfAborted();
+      if (!useReader) {
+        return await (caller ? abortable(callback(deps.espn), caller) : callback(deps.espn));
+      }
+    }
+    const operationId = crypto.randomUUID();
     const total = new AbortController();
     const timer = setTimeout(() => total.abort(new ReaderFailure('timeout')), deps.totalTimeoutMs ?? 25_000);
     const signal = caller ? AbortSignal.any([caller, total.signal]) : total.signal;
@@ -69,30 +82,36 @@ export function createSelectedDataStore(deps: SelectionDependencies): DataStore 
     const attempt = new AbortController();
     const readerTimer = setTimeout(() => attempt.abort(new ReaderFailure('timeout')), deps.readerTimeoutMs ?? 5_000);
     const readerSignal = AbortSignal.any([signal, attempt.signal]);
-    try {
-      const reader = deps.reader({ signal: readerSignal, budget });
-      readerOperations.add(reader);
-      selectedAttempts.add(reader);
+    const health = {
+      operationId,
+      ...(httpHealthEnabled() && deps.onReaderResource ? { onReaderResource: deps.onReaderResource } : {}),
+    };
+    return withHealthContext(health, async () => {
       try {
-        return await abortable(callback(reader), readerSignal);
-      } catch (error) {
-        caller?.throwIfAborted();
-        signal.throwIfAborted();
-        const failure = attempt.signal.aborted ? new ReaderFailure('timeout') : error;
-        if (!(failure instanceof ReaderFailure) || !failure.fallback) throw failure;
-        attempt.abort(failure);
-        clearTimeout(readerTimer);
-        deps.onFallback?.(failure.reason);
-        // Keep this attempt's strict required-read policy off the shared ESPN
-        // instance. Optional ESPN enrichment still uses its existing policy.
-        const fallback = { ...(deps.fallback?.({ signal, budget }) ?? deps.espn) };
-        selectedAttempts.add(fallback);
-        return await abortable(callback(fallback), signal);
+        const reader = deps.reader({ signal: readerSignal, budget });
+        readerOperations.add(reader);
+        selectedAttempts.add(reader);
+        try {
+          return await abortable(callback(reader), readerSignal);
+        } catch (error) {
+          caller?.throwIfAborted();
+          signal.throwIfAborted();
+          const failure = attempt.signal.aborted ? new ReaderFailure('timeout') : error;
+          if (!(failure instanceof ReaderFailure) || !failure.fallback) throw failure;
+          attempt.abort(failure);
+          clearTimeout(readerTimer);
+          deps.onFallback?.(failure.reason);
+          // Keep this attempt's strict required-read policy off the shared ESPN
+          // instance. Optional ESPN enrichment still uses its existing policy.
+          const fallback = { ...(deps.fallback?.({ signal, budget }) ?? deps.espn) };
+          selectedAttempts.add(fallback);
+          return await abortable(callback(fallback), signal);
+        }
+      } finally {
+        clearTimeout(readerTimer); clearTimeout(timer);
+        attempt.abort(); total.abort();
       }
-    } finally {
-      clearTimeout(readerTimer); clearTimeout(timer);
-      attempt.abort(); total.abort();
-    }
+    });
   };
   const store = bindDataReads((_method, _scope, _args, read, signal) => run(read, signal), deps.espn.getNews);
   operations.set(store, run);
