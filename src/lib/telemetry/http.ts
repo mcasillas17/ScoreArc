@@ -4,9 +4,7 @@ import type { ReaderResource, ReaderResourceName } from '@/lib/readerResources';
 interface Correlation {
   requestId?: string;
   operationId?: string;
-  sampleId?: string;
   readId?: string;
-  cohort?: 'sample' | 'control' | 'news';
   logicalEndpoint?: string;
 }
 
@@ -45,16 +43,12 @@ export function withHealthContext<T>(fields: HealthContext, run: () => T): T {
 }
 
 export function correlationFields(): Correlation {
-  const { requestId, operationId, sampleId, readId, cohort, logicalEndpoint } = healthContext();
-  return { requestId, operationId, sampleId, readId, cohort, logicalEndpoint };
-}
-
-export function comparisonHealthEnabled() {
-  return process.env.SCOREARC_DATA_SOURCE === 'compare' && process.env.SCOREARC_READER_COMPARE_PERCENT !== '0';
+  const { requestId, operationId, readId, logicalEndpoint } = healthContext();
+  return { requestId, operationId, readId, logicalEndpoint };
 }
 
 export function httpHealthEnabled() {
-  return process.env.SCOREARC_HTTP_TELEMETRY === '1' || comparisonHealthEnabled();
+  return process.env.SCOREARC_HTTP_TELEMETRY === '1';
 }
 
 export function healthMetadata() {

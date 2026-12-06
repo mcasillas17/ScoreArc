@@ -8,7 +8,7 @@ import { abortable } from './scoreboardWindow';
 import type { DataStore } from './store';
 import type { SquadPlayer, Team } from './types';
 
-// Only the production ESPN store and its unsampled control views share identities.
+// Only the production ESPN store shares identities.
 // Reader, fallback and injected stores keep their own budgets and error semantics.
 export const espnIndexSources = new WeakSet<DataStore>();
 // Archived squads no longer track transfers; recheck daily for provider backfills.

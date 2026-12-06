@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
 import standings from './__fixtures__/espn-standings.json';
-import type { ComparisonEvent } from './readerComparison';
+
+vi.mock('next/cache', () => ({
+  unstable_cache: (load: (...args: unknown[]) => Promise<unknown>) => (...args: unknown[]) => load(...args),
+}));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -11,20 +14,12 @@ afterEach(() => {
 
 async function sample(options: { rosterStatus?: number; standingsStatus?: number; returnedYear?: number } = {}) {
   vi.resetModules();
-  vi.stubEnv('SCOREARC_DATA_SOURCE', 'compare');
-  vi.stubEnv('SCOREARC_READER_COMPARE_PERCENT', '100');
-  vi.stubEnv('SCOREARC_READER_ORIGIN', 'https://reader.example');
-  const events: ComparisonEvent[] = [];
-  vi.spyOn(console, 'info').mockImplementation(line => {
-    const event = JSON.parse(line);
-    if (event.event === 'scorearc_reader_comparison') events.push(event);
-  });
+  vi.stubEnv('SCOREARC_DATA_SOURCE', 'espn');
   const group = standings.children[0];
   const teams = group.standings.entries.slice(0, 2);
   const [target, other] = teams.map(row => row.team);
   const fetcher = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input));
-    if (url.host === 'reader.example') return new Response(null, { status: 503 });
     if (url.pathname.endsWith('/standings')) {
       if (options.standingsStatus) return new Response(null, { status: options.standingsStatus });
       return Response.json({ ...standings, season: { year: 2022 }, children: [
@@ -47,10 +42,10 @@ async function sample(options: { rosterStatus?: number; standingsStatus?: number
   const { resolveSeason } = await import('./competitions');
   const { loadPlayerBySlug } = await import('./playerIndex');
   const edition = resolveSeason('world-cup', '2022')!;
-  return { events, fetcher, target, other, load: (slug: string) => loadPlayerBySlug(edition, slug) };
+  return { fetcher, target, other, load: (slug: string) => loadPlayerBySlug(edition, slug) };
 }
 
-it('serves the verified archive player despite an unrelated ESPN roster outage and records the 503', async () => {
+it('serves the verified archive player despite an unrelated ESPN roster outage', async () => {
   const s = await sample({ rosterStatus: 503 });
   await expect(s.load('tournament-player')).resolves.toMatchObject({
     id: '123', name: 'Tournament Player', team: { id: s.target.id }, jersey: '4', age: null, gameLog: [],
@@ -59,9 +54,6 @@ it('serves the verified archive player despite an unrelated ESPN roster outage a
   expect(s.fetcher.mock.calls.some(([url]) => String(url).includes('/athletes/'))).toBe(false);
   const rosters = s.fetcher.mock.calls.map(([input]) => new URL(String(input))).filter(url => url.pathname.endsWith('/roster'));
   expect(rosters.map(url => url.search)).toEqual(['?season=2022', '?season=2022']);
-  expect(s.events).toContainEqual(expect.objectContaining({ endpoint: 'getSquad', outcome: 'inconclusive', espnStatus: 503 }));
-  expect(s.events).toContainEqual(expect.objectContaining({ endpoint: 'getPlayer', outcome: 'inconclusive', espnError: 'partial' }));
-  expect(s.events).toContainEqual(expect.objectContaining({ type: 'operation', served: 'espn', decision: 'inconclusive' }));
 });
 
 it.each([404, 503])('resolves an unknown slug according to the missing roster status %i', async status => {
@@ -69,40 +61,30 @@ it.each([404, 503])('resolves an unknown slug according to the missing roster st
   const pending = s.load('other-player');
   if (status === 404) await expect(pending).resolves.toBeNull();
   else await expect(pending).rejects.toMatchObject({ status: 503 });
-  expect(s.events).toContainEqual(expect.objectContaining({ type: 'operation', served: status === 404 ? 'espn' : 'error', decision: 'inconclusive' }));
 });
 
 it('preserves a required ESPN membership failure', async () => {
   const s = await sample({ standingsStatus: 502 });
   await expect(s.load('tournament-player')).rejects.toMatchObject({ status: 502 });
-  expect(s.events).toContainEqual(expect.objectContaining({ endpoint: 'getEditionTeams', outcome: 'inconclusive', espnStatus: 502 }));
 });
 
 it('rejects current squads even when ESPN returns them for the requested archive year', async () => {
   const s = await sample({ returnedYear: 2026 });
   await expect(s.load('tournament-player')).rejects.toMatchObject({ issue: 'scope_mismatch' });
-  expect(s.events).toContainEqual(expect.objectContaining({ endpoint: 'getSquad', outcome: 'inconclusive', espnError: 'scope_mismatch' }));
 });
 
 async function archived2002(reader?: string) {
   vi.resetModules();
-  vi.stubEnv('SCOREARC_DATA_SOURCE', reader ? 'reader' : 'compare');
-  vi.stubEnv('SCOREARC_READER_COMPARE_PERCENT', '100');
-  vi.stubEnv('SCOREARC_READER_ORIGIN', reader ?? 'https://reader.example');
+  vi.stubEnv('SCOREARC_DATA_SOURCE', reader ? 'reader' : 'espn');
+  if (reader) vi.stubEnv('SCOREARC_READER_ORIGIN', reader);
   const capture = JSON.parse(readFileSync(new URL('../../../backend/shared/source/testdata/world-cup-2002.json', import.meta.url), 'utf8')) as {
     standings: unknown; rosters: Record<string, unknown>;
   };
   const rosters = capture.rosters;
-  const events: ComparisonEvent[] = [];
-  vi.spyOn(console, 'info').mockImplementation(line => {
-    const event = JSON.parse(line);
-    if (event.event === 'scorearc_reader_comparison') events.push(event);
-  });
   const localFetch = fetch;
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     if (reader && url.origin === reader) return localFetch(input, init);
-    if (url.host === 'reader.example') return new Response(null, { status: 503 });
     expect(url.search).toBe('?season=2002');
     if (url.pathname.endsWith('/standings')) return Response.json(capture.standings);
     const team = url.pathname.match(/\/teams\/(\d+)\/roster$/)?.[1];
@@ -117,7 +99,7 @@ async function archived2002(reader?: string) {
   const espn = createDataStore({ cache: new TtlCache(), fetchJson: boundedFetchJson });
   const edition = resolveSeason('world-cup', '2002')!;
   return {
-    events, espn, edition, load: (slug: string) => loadPlayerBySlug(edition, slug),
+    espn, edition, load: (slug: string) => loadPlayerBySlug(edition, slug),
     fromEspn: (slug: string) => loadPlayerBySlug(edition, slug, espn),
     byId: (id: string) => espn.getPlayer(edition, id),
     croatia: () => espn.getSquad(edition, '477'),
@@ -125,16 +107,13 @@ async function archived2002(reader?: string) {
   };
 }
 
-it('keeps a missing 2002 roster inconclusive while resolving only published player profiles', async () => {
-  const { load, events, croatia } = await archived2002();
+it('resolves published 2002 player profiles while tolerating missing rosters', async () => {
+  const { load, croatia } = await archived2002();
   expect((await croatia()).find(row => row.id === '19278')).toMatchObject({ age: null, position: '-' });
   await expect(load('davor-vugrinec')).resolves.toMatchObject({
     id: '19278', name: 'Davor Vugrinec', jersey: '7', age: null, team: { id: '477' },
   });
-  expect(events.filter(e => e.type === 'read' && e.endpoint === 'getSquad' && e.espnStatus === 404)).toHaveLength(2);
-  expect(events).toContainEqual(expect.objectContaining({ type: 'operation', served: 'espn', decision: 'inconclusive' }));
   await expect(load('unseen-player')).resolves.toBeNull();
-  expect(events.at(-1)).toMatchObject({ type: 'operation', served: 'espn', decision: 'inconclusive' });
 });
 
 it('resolves a direct athlete read from a verified 2002 roster after an entrant with no roster', async () => {
