@@ -1,17 +1,27 @@
-import { httpHealthEnabled, withHealthContext } from '@/lib/telemetry/http';
-import { bindDataReads, compareOperation, comparisonNews, type ComparisonOptions } from './readerComparison';
+import { httpHealthEnabled, withHealthContext, type HealthContext } from '@/lib/telemetry/http';
+import type { CompetitionSeason } from './competitions';
 import type { ReaderTrafficResolver } from './readerTrafficFlag';
 import type { DataStore } from './store';
 import { abortable } from './scoreboardWindow';
 import { createRequestBudget, ReaderFailure, type ReaderFailureReason, type RequestBudget } from './readerTransport';
 
 export interface SourceContext { signal: AbortSignal; budget: RequestBudget }
-interface SelectionDependencies extends ComparisonOptions {
-  source?: 'espn' | 'reader' | 'compare' | 'flag';
+interface SelectionDependencies {
+  source?: 'espn' | 'reader' | 'flag';
   resolveReader?: ReaderTrafficResolver;
+  espn: DataStore;
+  reader: (ctx: SourceContext) => DataStore;
+  fallback?: (ctx: SourceContext) => DataStore;
   readerApiKey?: string;
+  fetch?: typeof fetch;
+  readerTimeoutMs?: number;
+  totalTimeoutMs?: number;
   onFallback?: (reason: ReaderFailureReason) => void;
+  onReaderResource?: HealthContext['onReaderResource'];
 }
+type Endpoint = Exclude<keyof DataStore, 'getNews'>;
+type Read = <T>(method: Endpoint, rc: CompetitionSeason, args: (string | number | undefined)[],
+  load: (source: DataStore) => Promise<T>, signal?: AbortSignal) => Promise<T>;
 type Runner = <T>(callback: (store: DataStore) => Promise<T>, signal?: AbortSignal, maxConcurrent?: number) => Promise<T>;
 const operations = new WeakMap<object, Runner>();
 const readerOperations = new WeakSet<object>();
@@ -19,6 +29,25 @@ const selectedAttempts = new WeakSet<object>();
 export const isReaderOperationStore = (store: object): boolean => readerOperations.has(store);
 /** Required collections must preserve failures in both controlled attempts. */
 export const isSelectedDataStore = (store: object): boolean => operations.has(store) || selectedAttempts.has(store);
+
+function bindDataReads(read: Read, news: DataStore['getNews']): DataStore {
+  return {
+    getMatches: (rc, range, signal) => read('getMatches', rc, [range], s => s.getMatches(rc, range, signal), signal),
+    getFixtures: (rc, range, signal) => read('getFixtures', rc, [range], s => s.getFixtures(rc, range, signal), signal),
+    getLiveWindow: (rc, signal) => read('getLiveWindow', rc, [], s => s.getLiveWindow(rc, signal), signal),
+    getUpcoming: (rc, limit, signal) => read('getUpcoming', rc, [limit], s => s.getUpcoming(rc, limit, signal), signal),
+    getEditionTeams: rc => read('getEditionTeams', rc, [], s => s.getEditionTeams(rc)),
+    getStandings: rc => read('getStandings', rc, [], s => s.getStandings(rc)),
+    getBracket: rc => read('getBracket', rc, [], s => s.getBracket(rc)),
+    getMatchSummary: (rc, id, home, away, signal) => read('getMatchSummary', rc, [id, home, away], s => s.getMatchSummary(rc, id, home, away, signal), signal),
+    getLeaders: rc => read('getLeaders', rc, [], s => s.getLeaders(rc)),
+    getNews: news,
+    getTeam: (rc, id) => read('getTeam', rc, [id], s => s.getTeam(rc, id)),
+    getSquad: (rc, id, freshness) => read('getSquad', rc, [id, freshness], s => s.getSquad(rc, id, freshness)),
+    getPlayer: (rc, id, rosterTeamId, signal, onOverview) => read('getPlayer', rc, [id, rosterTeamId],
+      s => onOverview ? s.getPlayer(rc, id, rosterTeamId, signal, onOverview) : s.getPlayer(rc, id, rosterTeamId, signal), signal),
+  };
+}
 
 // ESPN-only pages can render individual empty sections. A selected source
 // failure must reach the operation immediately so its siblings can be aborted.
@@ -34,15 +63,9 @@ export async function runDataOperation<S extends object, T>(store: S, callback: 
 }
 
 export function createSelectedDataStore(deps: SelectionDependencies): DataStore {
-  if (deps.source !== 'reader' && deps.source !== 'compare' && deps.source !== 'flag') return deps.espn;
+  if (deps.source !== 'reader' && deps.source !== 'flag') return deps.espn;
   if (deps.source === 'flag' && !deps.resolveReader) throw new Error('resolveReader is required for flag source');
   const run: Runner = async (callback, caller, maxConcurrent) => {
-    if (deps.source === 'compare') {
-      return compareOperation(deps, callback, source => {
-        readerOperations.add(source);
-        selectedAttempts.add(source);
-      }, caller, maxConcurrent);
-    }
     caller?.throwIfAborted();
     if (deps.source === 'flag') {
       const useReader = await deps.resolveReader!(caller);
@@ -90,8 +113,7 @@ export function createSelectedDataStore(deps: SelectionDependencies): DataStore 
       }
     });
   };
-  const store = bindDataReads((_method, _scope, _args, read, signal) => run(read, signal),
-    deps.source === 'compare' ? comparisonNews(deps) : deps.espn.getNews);
+  const store = bindDataReads((_method, _scope, _args, read, signal) => run(read, signal), deps.espn.getNews);
   operations.set(store, run);
   return store;
 }

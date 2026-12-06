@@ -7,11 +7,6 @@ import { buildOutboundEndpoint } from './httpHealth';
 import { createRequestBudget } from './readerTransport';
 import { boundedFetchJson } from './scoreboardWindow';
 import * as espn from './endpoints';
-import { createDataStore } from './store';
-import { createSelectedDataStore } from './sourceSelection';
-import { resolveSeason } from './competitions';
-import { TtlCache } from './cache';
-import type { ComparisonEvent } from './readerComparison';
 
 const id = 'private-test-id';
 const rc = 'test.league';
@@ -161,30 +156,4 @@ describe('outbound HTTP health', () => {
     expect(a.events.map(e => e.endpoint)).toEqual(['statistics']);
     expect(b.events.map(e => e.endpoint)).toEqual(['news']);
   });
-});
-
-
-it('links control and news wire events to reads once when both telemetry settings apply', async () => {
-  vi.stubEnv('SCOREARC_HTTP_TELEMETRY', '1');
-  const defaultEmitter = vi.spyOn(console, 'info').mockImplementation(() => {});
-  const events: ComparisonEvent[] = [], hits: FrontendHttpFields[] = [];
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ articles: [], stats: [] })));
-  const upstream = createDataStore({ fetchJson: boundedFetchJson, cache: new TtlCache<unknown>() });
-  const store = createSelectedDataStore({ source: 'compare', sample: () => 1, espn: upstream,
-    reader: () => { throw new Error('unexpected reader'); }, onComparison: event => events.push(event), onHttp: event => hits.push(event) });
-  const season = resolveSeason('premier-league', '2026-27')!;
-  await withHealthContext({ requestId: 'test-request' }, async () => {
-    await store.getNews(season);
-    await store.getNews(season);
-    await store.getLeaders(season);
-    await store.getLeaders(season);
-  });
-  expect(hits.map(event => [event.cohort, event.endpoint])).toEqual([['news', 'news'], ['control', 'statistics']]);
-  expect(events.filter(event => event.type === 'read')).toHaveLength(4);
-  expect(defaultEmitter).not.toHaveBeenCalled();
-  for (const hit of hits) {
-    expect(events.find(e => e.type === 'read' && e.readId === hit.readId)).toMatchObject({
-      requestId: 'test-request', operationId: hit.operationId, endpoint: hit.logicalEndpoint, cohort: hit.cohort,
-    });
-  }
 });

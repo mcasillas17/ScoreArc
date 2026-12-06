@@ -15,10 +15,9 @@ The source settings are server-only. Do not use `NEXT_PUBLIC` variants.
 | `SCOREARC_DATA_SOURCE` absent/empty and `FLAGS` absent/empty, or `SCOREARC_DATA_SOURCE=espn` | Returns the existing ESPN store directly; constructs no reader or flag client and sends zero reader requests. Explicit `SCOREARC_DATA_SOURCE=espn` acts as an emergency override even when `FLAGS` is set. |
 | `FLAGS` set (with `SCOREARC_DATA_SOURCE` unset or `flag`) and `SCOREARC_READER_ORIGIN` set | Evaluates Vercel Flag `use-scorearc-reader` (`@vercel/flags-core`, bucketed on `operation.id`) once per top-level operation: `true` routes directly to the eleven-method reader group (with one-shot ESPN fallback on eligible errors/staleness), `false` routes straight to ESPN with zero reader calls. Any flag error or 250ms timeout fails safe to ESPN. |
 | `SCOREARC_DATA_SOURCE=reader` | Selects the joined group of all eleven non-news methods; an eligible failure retries the whole logical operation once on ESPN |
-| `SCOREARC_DATA_SOURCE=compare` | Samples joined operations for shadow comparison. The default sample is 10%. |
-| `SCOREARC_READER_ORIGIN` | Required when flag, reader, or compare mode is active; origin only, no credentials, path prefix, query, or fragment; HTTPS required in production |
+| `SCOREARC_READER_ORIGIN` | Required when flag or reader mode is active; origin only, no credentials, path prefix, query, or fragment; HTTPS required in production |
 
-The opt-in sampled mode is described below. Unknown source values fail configuration. HTTP is allowed only for loopback
+Unknown source values fail configuration. HTTP is allowed only for loopback
 origins outside production; production also rejects HTTPS loopback origins. Redirects are rejected. Request callers supply
 identities and typed queries, never an upstream URL. Rollback is to unset the
 source setting or set it to `espn`, then restart/release the frontend through the
@@ -31,19 +30,9 @@ and SELECT grants, with no migration. The owner confirms migration 0028 and
 T17.3 were deployed October 31; this task did not independently inspect or change
 production. Do not repeat those migrations.
 
-## Sampled reader trial
-
-Set server-only `SCOREARC_DATA_SOURCE=compare` and `SCOREARC_READER_ORIGIN` to opt in. `SCOREARC_READER_COMPARE_PERCENT` accepts an integer from 0 through 100 and defaults to 10. At zero the frontend returns its ordinary ESPN store. With comparison disabled, no comparison logs or reader calls are generated.
-
-The sampling unit is a logical operation, including its joined reads. With the default, about 90% use ESPN only. Each sampled read starts both sources in parallel using independent request budgets. The reader gets up to five seconds and the sampled operation up to 25 seconds total. The same method-specific semantic comparator used by the offline evaluator checks IDs, scores, cards, coverage and other fields. Unproven equality selects ESPN. Differences can reflect feed timing, a crest URL or more complete reader data. The mismatch rate measures disagreement with ESPN. It does not establish which source is factually wrong.
-
-One disagreement or reader error returns the full logical operation from ESPN. Reassembly reuses the original ESPN promises for the same method, arguments and scope. An ESPN error makes the comparison inconclusive and preserves the ESPN error path. A sampled operation with an observed dependency failure cannot promote the reader. News remains ESPN-only.
-
 ### Health telemetry and dashboard data
 
-Set the server-only `SCOREARC_HTTP_TELEMETRY=1` on the frontend to monitor handlers and upstream fetches independently of the experiment. With the default ESPN source, `espn`, or a zero comparison percentage, the frontend uses its ordinary ESPN store and emits only HTTP health events. A server-rendered page or API request records ESPN fetches when it needs the network. Cache hits add zero outbound events. Remove the flag and redeploy to turn off standalone monitoring.
-
-Frontend compare mode automatically emits two JSON log families. `scorearc_reader_comparison` describes logical calls, agreements, differences, inconclusive results and which source served the operation. `scorearc_http` describes individual handler executions and outgoing requests. A single match popup may need several logical reads, and a cached read can make zero HTTP calls. Use the denominator for the question being asked.
+Set the server-only `SCOREARC_HTTP_TELEMETRY=1` on the frontend to monitor handlers and upstream fetches. With the default ESPN source, the frontend uses its ordinary ESPN store and emits only HTTP health events. A server-rendered page or API request records ESPN fetches when it needs the network. Cache hits add zero outbound events. Remove the flag and redeploy to turn off standalone monitoring.
 
 | Measurement | Coverage and denominator |
 |---|---|

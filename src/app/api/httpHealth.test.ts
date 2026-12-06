@@ -18,10 +18,9 @@ const params = Promise.resolve({ comp: 'private-invalid-competition', season: 'p
 const healthEvents = () => vi.mocked(console.info).mock.calls.map(([msg]) => JSON.parse(msg as string)).filter(log => log.event === 'scorearc_http');
 
 beforeEach(() => {
-  vi.stubEnv('SCOREARC_HTTP_TELEMETRY', undefined);
-  vi.stubEnv('SCOREARC_DATA_SOURCE', 'compare');
+  vi.stubEnv('SCOREARC_HTTP_TELEMETRY', '1');
+  vi.stubEnv('SCOREARC_DATA_SOURCE', 'espn');
   vi.stubEnv('SCOREARC_READER_ORIGIN', 'https://reader.example');
-  vi.stubEnv('SCOREARC_READER_COMPARE_PERCENT', '10');
   vi.spyOn(console, 'info').mockImplementation(() => {});
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
@@ -79,9 +78,9 @@ describe('API request health', () => {
     expect(JSON.stringify(healthEvents())).not.toContain('private-provider-error');
   });
 
-  it.each([['compare', '0'], ['espn', '10']])('keeps logging off for mode %s and percentage %s', async (mode, percent) => {
-    vi.stubEnv('SCOREARC_DATA_SOURCE', mode);
-    vi.stubEnv('SCOREARC_READER_COMPARE_PERCENT', percent);
+  it('keeps logging off when SCOREARC_HTTP_TELEMETRY is unset', async () => {
+    vi.stubEnv('SCOREARC_HTTP_TELEMETRY', undefined);
+    vi.stubEnv('SCOREARC_DATA_SOURCE', 'espn');
     const fetchAsset = vi.fn(async () => new Response(null, { status: 404 }));
     vi.stubGlobal('fetch', fetchAsset);
     const { GET } = await import('./og/route');
@@ -90,35 +89,31 @@ describe('API request health', () => {
     expect(healthEvents()).toEqual([]);
   });
 
-  it.each([[undefined, undefined], ['espn', '10'], ['compare', '0']])(
-    'records ESPN-only handler and SSR fetches without comparison in source %s at %s percent', async (source, percent) => {
-      vi.stubEnv('SCOREARC_DATA_SOURCE', source);
-      vi.stubEnv('SCOREARC_READER_COMPARE_PERCENT', percent);
-      vi.stubEnv('SCOREARC_READER_ORIGIN', undefined);
-      vi.stubEnv('SCOREARC_HTTP_TELEMETRY', '1');
-      vi.resetModules();
-      const { GET } = await import('./[comp]/[season]/top-scorers/route');
-      const { dataStore, espnDataStore } = await import('@/server/data/store');
-      const { resolveSeason } = await import('@/server/data/competitions');
-      expect(dataStore).toBe(espnDataStore);
-      const fetchESPN = vi.fn(async () => Response.json({ stats: [], articles: [] }));
-      vi.stubGlobal('fetch', fetchESPN);
-      const rc = resolveSeason('premier-league', '2026-27')!;
-      const scope = { params: Promise.resolve({ comp: rc.competition.id, season: rc.season.id }) };
-      for (let i = 0; i < 2; i++) expect((await GET(new Request('https://example.test/'), scope)).status).toBe(200);
-      await dataStore.getNews(rc);
-      await dataStore.getNews(rc);
-      expect(fetchESPN).toHaveBeenCalledTimes(2);
-      const events = healthEvents();
-      expect(events.map(e => [e.direction, e.endpoint])).toEqual([
-        ['outbound', 'statistics'], ['inbound', 'top-scorers'], ['inbound', 'top-scorers'], ['outbound', 'news'],
-      ]);
-      expect(events[0].requestId).toBe(events[1].requestId);
-      expect(events[3].requestId).toBeUndefined();
-      expect(events.every(e => e.sampleId === undefined && e.dependency !== 'reader')).toBe(true);
-      expect(vi.mocked(console.info).mock.calls.some(([s]) => String(s).includes('scorearc_reader_comparison'))).toBe(false);
-    },
-  );
+  it.each([undefined, 'espn'])('records ESPN-only handler and SSR fetches in source %s', async (source) => {
+    vi.stubEnv('SCOREARC_DATA_SOURCE', source);
+    vi.stubEnv('SCOREARC_READER_ORIGIN', undefined);
+    vi.stubEnv('SCOREARC_HTTP_TELEMETRY', '1');
+    vi.resetModules();
+    const { GET } = await import('./[comp]/[season]/top-scorers/route');
+    const { dataStore, espnDataStore } = await import('@/server/data/store');
+    const { resolveSeason } = await import('@/server/data/competitions');
+    expect(dataStore).toBe(espnDataStore);
+    const fetchESPN = vi.fn(async () => Response.json({ stats: [], articles: [] }));
+    vi.stubGlobal('fetch', fetchESPN);
+    const rc = resolveSeason('premier-league', '2026-27')!;
+    const scope = { params: Promise.resolve({ comp: rc.competition.id, season: rc.season.id }) };
+    for (let i = 0; i < 2; i++) expect((await GET(new Request('https://example.test/'), scope)).status).toBe(200);
+    await dataStore.getNews(rc);
+    await dataStore.getNews(rc);
+    expect(fetchESPN).toHaveBeenCalledTimes(2);
+    const events = healthEvents();
+    expect(events.map(e => [e.direction, e.endpoint])).toEqual([
+      ['outbound', 'statistics'], ['inbound', 'top-scorers'], ['inbound', 'top-scorers'], ['outbound', 'news'],
+    ]);
+    expect(events[0].requestId).toBe(events[1].requestId);
+    expect(events[3].requestId).toBeUndefined();
+    expect(events.every(e => e.dependency !== 'reader')).toBe(true);
+  });
 
   it('attributes the shared reader-first budget to the selected provider and its ESPN fallback', async () => {
     vi.stubEnv('SCOREARC_HTTP_TELEMETRY', '1');

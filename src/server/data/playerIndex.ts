@@ -6,7 +6,6 @@ import { missingArchiveRoster } from './providers/espn-edition';
 import { mapConcurrent } from './mapConcurrent';
 import { espnIndexRosters, espnIndexSources, type RosterIdentity } from './playerIndexCache';
 import { ReaderFailure } from './readerTransport';
-import { isSampledComparisonStore } from './readerComparison';
 import { isReaderOperationStore, runDataOperation } from './sourceSelection';
 
 export interface DirectoryPlayer {
@@ -53,12 +52,7 @@ export function loadPlayerBySlug(
         unavailable ??= { error };
         return;
       }
-      if (!isSampledComparisonStore(source)) throw error;
-      if (error instanceof ReaderFailure) {
-        if (error.reason === 'budget' || error.reason === 'timeout') throw error;
-        if (error.status === 404) return;
-      }
-      unavailable ??= { error };
+      throw error;
     });
     if (index.confirm && !index.bySlug.has(slug)) index = await index.confirm();
     const resolved = index.bySlug.get(slug);
@@ -135,10 +129,8 @@ export async function competitionPlayerIndex(
       try {
         return await source.getSquad(rc, teamId, freshness);
       } catch (error) {
-        // A season-qualified ESPN 404 for a verified entrant means no published
-        // roster. Sampled reads also throw the ESPN error after recording both sides.
         if (missingArchiveRoster(rc, error)) {
-          if (isReaderOperationStore(source) && !isSampledComparisonStore(source)) throw new ReaderFailure('unavailable');
+          if (isReaderOperationStore(source)) throw new ReaderFailure('unavailable');
           return [];
         }
         throw error;

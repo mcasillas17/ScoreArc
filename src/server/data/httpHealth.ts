@@ -1,4 +1,13 @@
-import { correlationFields, emitHttpHealth, healthContext } from '@/lib/telemetry/http';
+import { correlationFields, emitHttpHealth, healthContext, type DependencyFault } from '@/lib/telemetry/http';
+import { EspnEditionError } from './providers/espn-edition';
+import { ReaderFailure } from './readerTransport';
+
+export function dependencyFault(error: unknown): DependencyFault {
+  if (error instanceof EspnEditionError) return { code: error.issue };
+  if (error instanceof ReaderFailure) return { code: error.reason, status: error.status };
+  if (error instanceof Error && 'status' in error && typeof error.status === 'number') return { code: 'http', status: error.status };
+  return { code: 'dependency', status: undefined };
+}
 
 type Dependency = 'reader' | 'espn';
 
