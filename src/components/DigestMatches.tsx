@@ -5,7 +5,7 @@ import Link from 'next/link';
 import type { LiveEntry } from '@/server/data/liveFeed';
 import { trackEvent } from '@/lib/telemetry/client';
 import { useLocale, useTranslations } from '@/i18n/I18nProvider';
-import LocalTime, { localTimeText, useLocalNow } from './LocalTime';
+import LocalTime, { useLocalNow } from './LocalTime';
 import { relativeDay } from './matchDays';
 import CompetitionMark from './CompetitionMark';
 import MatchDetailPopup from './MatchDetailPopup';
@@ -22,7 +22,6 @@ function Card({ entry, lead = false }: { entry: LiveEntry; lead?: boolean }) {
   const { competition, match } = entry;
   const locale = useLocale();
   const t = useTranslations();
-  const now = useLocalNow();
   const base = `/${locale}/c/${competition.id}/${competition.seasonId}`;
   const { detail, summary, loadingDetail, openDetails, closeDetails } = useMatchDetails(`/api/${competition.id}/${competition.seasonId}`, 'digest');
   const scheduled = match.state === 'scheduled';
@@ -46,35 +45,30 @@ function Card({ entry, lead = false }: { entry: LiveEntry; lead?: boolean }) {
         event.preventDefault();
         void openDetails(match);
       }}
-      aria-label={[
-        // "versus" is read aloud, so it is translated like every other word in
-        // this label -- an es reader was getting "Marseille versus Strasbourg,
-        // Hoy 11:45 a.m." out of an otherwise Spanish sentence.
-        scheduled
-          ? `${match.home.name} ${t('match.versus')} ${match.away.name}`
-          : `${match.home.name} ${match.homeScore ?? 0}, ${match.away.name} ${match.awayScore ?? 0}`,
-        status,
-        now ? localTimeText(match.kickoff, scheduled ? 'dayTime' : 'day', now, locale) : null,
-        competition.name,
-      ].filter(Boolean).join(', ')}
     >
+      {lead && (
+        <svg className="dg-lead-arc" viewBox="0 0 600 18" preserveAspectRatio="none" fill="none" aria-hidden="true">
+          <path d="M24 16Q300 -10 576 16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      )}
       <span className="dg-mmeta">
-        <CompetitionMark logo={competition.logo} logoInvert={competition.logoInvert} emblem={competition.emblem} name={competition.name} size={12} />
+        <CompetitionMark logo={competition.logo} logoInvert={competition.logoInvert} emblem={competition.emblem} name="" size={14} />
         <span className="dg-mcomp">{competition.name}</span>
         <span className="dg-mwhen">
           {status && <span className={`dg-status${match.state === 'live' ? ' dg-status--live' : ''}`}>{status}</span>}
         </span>
       </span>
       <span className="dg-mrow">
-        <span className="dg-team">
+        <span className="dg-team dg-team--home">
           <Crest url={match.home.crestUrl} name={match.home.name} />
-          <span className="dg-abbr">{lead ? match.home.name : match.home.abbr}</span>
+          <span className="dg-abbr">{match.home.name}</span>
         </span>
+        {scheduled && <span className="sr-only"> {t('match.versus')} </span>}
         <span className="dg-score">
           {scheduled ? <LocalTime iso={match.kickoff} mode="time" /> : `${match.homeScore ?? 0}–${match.awayScore ?? 0}`}
         </span>
         <span className="dg-team dg-team--away">
-          <span className="dg-abbr">{lead ? match.away.name : match.away.abbr}</span>
+          <span className="dg-abbr">{match.away.name}</span>
           <Crest url={match.away.crestUrl} name={match.away.name} />
         </span>
       </span>

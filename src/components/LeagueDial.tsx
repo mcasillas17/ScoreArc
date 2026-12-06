@@ -45,7 +45,7 @@ function CrestDisc({
     : (flagUrl(s.team.abbr) ?? s.team.crestUrl);
   const clip = `lld-clip-${s.team.id}${idSuffix ? '-' + idSuffix : ''}`;
   return (
-    <g opacity={dim ? 0.4 : 1}>
+    <g opacity={dim ? 0.65 : 1}>
       <defs>
         <clipPath id={clip}>
           <circle cx={x} cy={y} r={r} />
@@ -143,11 +143,14 @@ export default function LeagueDial({
 
       {/* centre hub: the leader, or an honest count before kick-off. */}
       {leader ? (<>
-        <text x={C} y={C - 30} fill="var(--text-muted)" fontSize={10} letterSpacing={3} textAnchor="middle">{t('standings.leader')}</text>
-        <CrestDisc s={leader} teamStyle={teamStyle} x={C} y={C + 2} r={HUB_R}
+        <text x={C} y={C - 34} fill="var(--text-muted)" fontSize={10.5} fontWeight={600} letterSpacing={2.5} textAnchor="middle">{t('standings.leader')}</text>
+        <CrestDisc s={leader} teamStyle={teamStyle} x={C} y={C - 2} r={HUB_R}
           ring="var(--qual-bright, var(--gold-bright))" ringWidth={2.5} dim={false} idSuffix="hub" />
-        <text x={C} y={C + 44} fill="var(--text)" fontSize={13} fontWeight={700} textAnchor="middle">
+        <text x={C} y={C + 40} fill="var(--text)" fontSize={14} fontWeight={700} textAnchor="middle">
           {leader.team.name}
+        </text>
+        <text x={C} y={C + 58} fill="var(--qual-bright, var(--gold-bright))" fontSize={13} fontWeight={800} textAnchor="middle">
+          {leader.points} {t('standings.pointsAbbreviation')}
         </text>
       </>) : (<>
         <text x={C} y={C - 6} fill="var(--text-muted)" fontSize={13} textAnchor="middle">{t('standings.clubs', n)}</text>

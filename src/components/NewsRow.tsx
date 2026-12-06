@@ -50,6 +50,7 @@ export default function NewsRow({
           // browser's: a story can cross a minute between the two renders.
           <span className="dg-nwsrc" suppressHydrationWarning>
             {[detail ? article.byline : '', ago].filter(Boolean).join(' · ')}
+            <span className="dg-nwext" aria-hidden="true">↗</span>
           </span>
         )}
       </span>

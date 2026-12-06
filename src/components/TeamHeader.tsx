@@ -19,40 +19,44 @@ export type TeamHeaderProfile = Pick<
 >;
 
 /**
- * How dark a club colour may be before the header falls back to the
- * competition accent.
+ * Minimum WCAG 2.1 contrast ratio against --bg (#0a0d0c) required for a club's
+ * own colour to replace the competition accent on text elements like `.tm-pts`.
  *
- * The page background is near-black, so a club whose primary is very dark
- * produces a header that is invisible rather than branded. América's own
- * `#ffff91` is fine; a club playing in black is not. Measured as perceived
- * luminance rather than raw RGB average, because #0000ff and #ffff00 have the
- * same average and nothing like the same readability.
+ * A simple Rec. 601 luma floor (0.18) previously let saturated reds such as
+ * `#ef0107` through at ~4.35:1, failing WCAG AA (4.5:1) on body-sized text.
  */
-const MIN_LUMINANCE = 0.18;
+const MIN_CONTRAST_RATIO = 4.5;
+// Relative luminance of --bg (#0a0d0c).
+const BG_RELATIVE_LUMINANCE = 0.00334;
 
-function luminance(hex: string): number | null {
+function linearChannel(c: number): number {
+  const s = c / 255;
+  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+}
+
+function contrastOnDarkBg(hex: string): number | null {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
   if (!m) return null;
   const int = parseInt(m[1], 16);
-  const r = (int >> 16) & 255;
-  const g = (int >> 8) & 255;
-  const b = int & 255;
-  // Rec. 601 luma, which is what "does this read on dark" actually depends on.
-  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  const r = linearChannel((int >> 16) & 255);
+  const g = linearChannel((int >> 8) & 255);
+  const b = linearChannel(int & 255);
+  const relLum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return (relLum + 0.05) / (BG_RELATIVE_LUMINANCE + 0.05);
 }
 
 /**
  * A club colour usable as an accent, or null to keep the competition's.
  *
- * Returning null rather than a darkened variant is deliberate: a black-on-black
- * header is worse than a generic one, and silently lightening a club's colour
- * makes the page claim a brand the club does not have.
+ * Returning null rather than a darkened variant is deliberate: a low-contrast
+ * header fails accessibility, and silently shifting a club's hue makes the
+ * page claim a brand the club does not have.
  */
 function usableAccent(color: string | null, altColor: string | null): string | null {
   for (const candidate of [color, altColor]) {
     if (!candidate) continue;
-    const l = luminance(candidate);
-    if (l !== null && l >= MIN_LUMINANCE) return candidate;
+    const ratio = contrastOnDarkBg(candidate);
+    if (ratio !== null && ratio >= MIN_CONTRAST_RATIO) return candidate;
   }
   return null;
 }

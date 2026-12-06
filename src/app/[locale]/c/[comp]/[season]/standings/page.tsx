@@ -86,13 +86,6 @@ export default async function StandingsPage({ params }: { params: SeasonParams }
           <h1 className="bracket-title">{t('standings.title')}</h1>
         </header>
 
-        {feed.matches.length > 0 && <UpcomingBanner feed={feed} rc={rc} />}
-
-        {/* qualification and zones were missing here while this page was a
-            duplicate nothing linked to. Without them Liga MX renders a plain
-            table instead of the Liguilla dial, and the European leagues lose
-            their UCL/UEL/relegation bands. StandingsLive ignores both when
-            showThirdPlace is set, so passing them unconditionally is safe. */}
         <StandingsLive
           teamBase={teamBase}
           playerBase={playerBase}
@@ -110,6 +103,8 @@ export default async function StandingsPage({ params }: { params: SeasonParams }
           zones={rc.season.zones}
           rounds={rc.season.rounds}
         />
+
+        {feed.matches.length > 0 && <UpcomingBanner feed={feed} rc={rc} />}
       </section>
 
       <SiteFooter />

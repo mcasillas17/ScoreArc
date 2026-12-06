@@ -16,11 +16,16 @@ export default function YourTeams({ view = 'all' }: { view?: View }) {
     const competition = getCompetition(team.competitionId);
     return view === 'all' || (competition && inView(competition, view));
   });
-  // Following no one is one quiet line, not a heading over a prompt.
+  // Following no one is one quiet line with a direct way into team discovery.
   if (teams.length === 0) {
     return (
       <div className="your-teams your-teams--empty">
-        <p>{t('follows.empty')}</p>
+        <p>
+          {t('follows.empty')}{' '}
+          <Link className="your-teams-cta" href={`/${locale}/teams`} prefetch={false}>
+            {t('teams.title')} →
+          </Link>
+        </p>
         <TeamFollowsNotice notice={notice} />
       </div>
     );

@@ -229,7 +229,8 @@ export default function MatchDetailPopup({ match, summary, loading, onClose, tea
             ) : (
               <div className="md-flag md-flag-fallback">{home.abbr}</div>
             )}
-            <span className="md-abbr">{home.abbr}</span>
+            <span className="md-abbr">{home.name}</span>
+            <span className="md-abbr-code">{home.abbr}</span>
           </TeamLink>
 
           <div className="md-score-col">
@@ -259,13 +260,23 @@ export default function MatchDetailPopup({ match, summary, loading, onClose, tea
             ) : (
               <div className="md-flag md-flag-fallback">{away.abbr}</div>
             )}
-            <span className="md-abbr">{away.abbr}</span>
+            <span className="md-abbr">{away.name}</span>
+            <span className="md-abbr-code">{away.abbr}</span>
           </TeamLink>
         </div>
 
         {/* Body */}
         <div className="md-body">
-          {loading && <p className="md-loading">{t('matchDetails.loading')}</p>}
+          {loading && (
+            <div className="md-loading" role="status" aria-live="polite">
+              <div className="md-skel-group" aria-hidden="true">
+                <span className="md-skel md-skel--wide" />
+                <span className="md-skel md-skel--mid" />
+                <span className="md-skel md-skel--short" />
+              </div>
+              <p className="md-loading-text">{t('matchDetails.loading')}</p>
+            </div>
+          )}
 
           {!loading && info && (
             <div className="md-section">

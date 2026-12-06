@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { Metadata, ResolvingMetadata } from 'next';
@@ -42,12 +43,25 @@ export default async function Competitions({ params, searchParams }: Props) {
       if (!members.length) return null;
       return <section className="dg-sec" key={group}>
         <h2 className="dg-lab">{t(label)}</h2>
-        <ul className="tsp-grid">{members.map(c => <li key={c.id}>
-          <Link className="tsp-card" prefetch={false} href={`/${locale}/c/${c.id}/${c.currentSeasonId}`}>
-            <CompetitionMark logo={c.logo} logoInvert={c.logoInvert} name="" emblem={c.emblem} size={24} />
-            <span className="tsp-card-name">{c.name}</span>
-          </Link>
-        </li>)}</ul>
+        <ul className="tsp-grid">{members.map(c => {
+          const season = c.seasons[c.currentSeasonId];
+          return <li key={c.id}>
+            <Link
+              className="tsp-card tsp-comp-card"
+              style={{ ['--card-accent' as string]: c.accent.base } as CSSProperties}
+              prefetch={false}
+              href={`/${locale}/c/${c.id}/${c.currentSeasonId}`}
+            >
+              <span className="tsp-comp-disc">
+                <CompetitionMark logo={c.logo} logoInvert={c.logoInvert} name="" emblem={c.emblem} size={24} />
+              </span>
+              <span className="tsp-comp-body">
+                <span className="tsp-card-name">{c.name}</span>
+                {season?.label && <span className="tsp-comp-season">{season.label}</span>}
+              </span>
+            </Link>
+          </li>;
+        })}</ul>
       </section>;
     })}
     <SiteFooter />

@@ -6,7 +6,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { hasBothCategories, inView, listCompetitions, parseView, resolveSeason, supportsResource, viewQuery } from '@/server/data/competitions';
 import type { Competition, CompetitionSeason, EditionResource, View } from '@/server/data/competitions';
 import { trackEvent } from '@/lib/telemetry/client';
-import { useLocale, useTranslations } from '@/i18n/I18nProvider';
+import { useLocale, useSetLocale, useTranslations } from '@/i18n/I18nProvider';
 import type { Locale } from '@/i18n/config';
 import { collectionHref } from '@/i18n/pathnames';
 import { getTranslator } from '@/i18n/translate';
@@ -40,6 +40,7 @@ const teamsIcon = <svg {...ICON}><circle cx="9" cy="8" r="3" /><path d="M3 20a6 
 const playersIcon = <svg {...ICON}><circle cx="12" cy="7" r="3.4" /><path d="M5 21a7 7 0 0 1 14 0" /></svg>;
 const simulateIcon = <svg {...ICON}><path d="M4 18V6M10 18v-7M16 18v-4M20 18V9" /></svg>;
 const bracketIcon = <svg {...ICON}><path d="M6 4v4a3 3 0 0 0 3 3h2" /><path d="M6 20v-4a3 3 0 0 1 3-3h2" /><circle cx="18" cy="12" r="2" /><path d="M11 12h5" /><circle cx="5" cy="4" r="1.5" /><circle cx="5" cy="20" r="1.5" /></svg>;
+const browseIcon = <svg {...ICON}><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" /></svg>;
 const tableIcon = <svg {...ICON}><line x1="4" y1="6" x2="20" y2="6" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="18" x2="14" y2="18" /></svg>;
 const matchesIcon = <svg {...ICON}><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18" /><path d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01" /></svg>;
 const competitionsIcon = <svg {...ICON}><circle cx="12" cy="12" r="8" /><circle cx="12" cy="4" r="1.6" fill="currentColor" /><circle cx="19" cy="16" r="1.6" fill="currentColor" /><circle cx="5" cy="16" r="1.6" fill="currentColor" /></svg>;
@@ -331,6 +332,7 @@ export function navView(active: CompetitionSeason | undefined, viewParams: strin
 export default function SiteNav() {
   const pathname = usePathname() ?? '/';
   const locale = useLocale();
+  const setLocale = useSetLocale();
   const t = useTranslations();
 
   const active = activeCompetition(pathname);
@@ -643,7 +645,7 @@ export default function SiteNav() {
         trackEvent('Section opened', { section: t('nav.competitions'), surface: 'sitenav' });
         close();
       }}>
-      {!wheel && <span className="sn-icon">{tableIcon}</span>}
+      {!wheel && <span className="sn-icon">{browseIcon}</span>}
       <span className={wheel ? undefined : 'sn-label'}>{t('home.digest.browse')}</span>
     </Link>
   );
@@ -709,6 +711,16 @@ export default function SiteNav() {
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img className="sn-lockup" src="/brand/scorearc-lockup-3a-dark.svg" alt="" width={300} height={104} />
       </Link>
+
+      <button
+        type="button"
+        className="sn-lang"
+        data-ux-action={locale === 'en' ? 'locale-es' : 'locale-en'}
+        aria-label={t('nav.switchLanguage')}
+        onClick={() => setLocale(locale === 'en' ? 'es' : 'en')}
+      >
+        {t('nav.switchLanguageCode')}
+      </button>
 
       <div className="sn-site">
         {browse(false)}
