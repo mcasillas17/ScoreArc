@@ -12,10 +12,11 @@ The source settings are server-only. Do not use `NEXT_PUBLIC` variants.
 
 | Setting | Behavior |
 |---|---|
-| `SCOREARC_DATA_SOURCE` absent, empty, or `espn` | Returns the existing ESPN store directly; constructs no reader client and sends zero reader requests, including health/shadow requests |
+| `SCOREARC_DATA_SOURCE` absent/empty and `FLAGS` absent/empty, or `SCOREARC_DATA_SOURCE=espn` | Returns the existing ESPN store directly; constructs no reader or flag client and sends zero reader requests. Explicit `SCOREARC_DATA_SOURCE=espn` acts as an emergency override even when `FLAGS` is set. |
+| `FLAGS` set (with `SCOREARC_DATA_SOURCE` unset or `flag`) and `SCOREARC_READER_ORIGIN` set | Evaluates Vercel Flag `use-scorearc-reader` (`@vercel/flags-core`, bucketed on `operation.id`) once per top-level operation: `true` routes directly to the eleven-method reader group (with one-shot ESPN fallback on eligible errors/staleness), `false` routes straight to ESPN with zero reader calls. Any flag error or 250ms timeout fails safe to ESPN. |
 | `SCOREARC_DATA_SOURCE=reader` | Selects the joined group of all eleven non-news methods; an eligible failure retries the whole logical operation once on ESPN |
-| `SCOREARC_DATA_SOURCE=compare` | Samples joined operations for comparison. The default sample is 10%. |
-| `SCOREARC_READER_ORIGIN` | Required when reader or compare mode makes reader calls; origin only, no credentials, path prefix, query, or fragment; HTTPS required in production |
+| `SCOREARC_DATA_SOURCE=compare` | Samples joined operations for shadow comparison. The default sample is 10%. |
+| `SCOREARC_READER_ORIGIN` | Required when flag, reader, or compare mode is active; origin only, no credentials, path prefix, query, or fragment; HTTPS required in production |
 
 The opt-in sampled mode is described below. Unknown source values fail configuration. HTTP is allowed only for loopback
 origins outside production; production also rejects HTTPS loopback origins. Redirects are rejected. Request callers supply
