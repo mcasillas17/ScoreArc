@@ -40,14 +40,44 @@ describe('SiteNav interaction', () => {
     expect(vi.mocked(track).mock.calls).toEqual([['Feature used', { action: 'locale-en' }]]);
   });
 
-  // WCAG 2.5.3: a voice user says the word on the button, so the accessible
-  // name has to contain it.
-  it('names the centre button with the label it shows', () => {
+  it('gives the centre orb a consistent accessible label without mutating across pages', () => {
     renderNav('/es');
-    const centre = screen.getByRole('button', { name: /Abrir navegación$/ });
-    const label = centre.querySelector('.sn-centre-label')?.textContent;
-    expect(label).toBeTruthy();
-    expect(centre.getAttribute('aria-label')).toBe(`${label}, Abrir navegación`);
+    const centre = screen.getByRole('button', { name: 'Abrir navegación' });
+    expect(centre.getAttribute('aria-label')).toBe('Abrir navegación');
+    expect(centre.querySelector('.sn-centre-label')).toBeNull();
+  });
+
+  it('closes the wheel from the bottom-center hub button and returns focus to the centre orb', () => {
+    renderNav('/es/c/liga-mx/2026-apertura/standings');
+    const centre = screen.getByRole('button', { name: 'Abrir navegación' });
+    fireEvent.click(centre);
+    const wheel = screen.getByRole('dialog');
+    // Inside a 6-section competition, all sections (including Players & News)
+    // are surfaced inside the wheel's top strip.
+    const compStrip = within(wheel.querySelector<HTMLElement>('.sn-wheel-comp-sections')!);
+    expect(compStrip.getByRole('link', { name: 'Jugadores' }).getAttribute('href')).toBe('/es/c/liga-mx/2026-apertura/players');
+    expect(compStrip.getByRole('link', { name: 'Noticias' }).getAttribute('href')).toBe('/es/c/liga-mx/2026-apertura/news');
+
+    fireEvent.click(within(wheel).getByRole('button', { name: 'Cerrar navegación' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(centre);
+  });
+
+  it('steps the desktop rail dial via off-arc chevron controls and dismisses pinned rail via scrim', () => {
+    const { container } = renderNav('/es');
+    const pin = screen.getByRole('button', { name: 'Mantener el dial abierto' });
+    fireEvent.click(pin);
+    const scrim = container.querySelector<HTMLElement>('.sn-scrim')!;
+    expect(scrim.hasAttribute('data-visible')).toBe(true);
+
+    const dial = container.querySelector<HTMLElement>('.sn .sn-dial')!;
+    const centreIndex = () => Array.from(dial.querySelectorAll('.sn-dial-slot')).findIndex((s) => s.hasAttribute('data-centre'));
+    const before = centreIndex();
+    fireEvent.click(within(dial).getByRole('button', { name: 'Siguiente competencia' }));
+    expect(centreIndex()).not.toBe(before);
+
+    fireEvent.click(scrim);
+    expect(scrim.hasAttribute('data-visible')).toBe(false);
   });
 
   it('opens the wheel from the centre button and moves focus into it', () => {
@@ -177,9 +207,9 @@ describe('SiteNav interaction', () => {
   });
 
   it('closes the wheel from the backdrop', () => {
-    renderNav('/es');
+    const { container } = renderNav('/es');
     fireEvent.click(screen.getByRole('button', { name: /Abrir navegación$/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar navegación' }));
+    fireEvent.click(container.querySelector('.sn-wheel-backdrop')!);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 

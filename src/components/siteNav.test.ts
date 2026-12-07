@@ -3,7 +3,6 @@ import {
   accentStyle,
   activeCompetition,
   bottomBarItems,
-  centrePage,
   competitionHref,
   competitionSections,
   localePrefix,
@@ -352,20 +351,14 @@ describe('accentStyle', () => {
  * pure function rather than discovering in a browser at one width.
  */
 describe('bottomBarItems', () => {
-  // The page the reader is on is the centre button, so the other two flank it.
-  it('shows the other two site pages off a competition', () => {
-    expect(bottomBarItems('/', 'en').map((t) => t.label)).toEqual(['Teams', 'News']);
-    expect(bottomBarItems('/teams', 'en').map((t) => t.label)).toEqual(['Home', 'News']);
-    expect(bottomBarItems('/es/news', 'es').map((t) => t.href)).toEqual(['/es', '/es/teams']);
-    // Nowhere in particular: every page is a destination.
-    expect(bottomBarItems('/nope', 'en').map((t) => t.label)).toEqual(['Home', 'Teams', 'News']);
-  });
-
-  it('puts Teams and News, and nothing else, in the centre', () => {
-    expect(centrePage('/teams', 'en')?.label).toBe('Teams');
-    expect(centrePage('/es/news', 'es')?.label).toBe('Noticias');
-    expect(centrePage('/', 'en')).toBeUndefined();
-    expect(centrePage('/c/liga-mx/2026-apertura/teams', 'en')).toBeUndefined();
+  // Off a competition, the bar keeps four fixed, predictable slots flanking
+  // the ScoreArc orb so tabs never shift positions under a user's thumb.
+  it('keeps four fixed site slots in consistent order off a competition', () => {
+    expect(bottomBarItems('/', 'en').map((t) => t.label)).toEqual(['Home', 'Teams', 'News', 'Leagues']);
+    expect(bottomBarItems('/teams', 'en').map((t) => t.label)).toEqual(['Home', 'Teams', 'News', 'Leagues']);
+    expect(bottomBarItems('/es/news', 'es').map((t) => t.href)).toEqual(['/es', '/es/teams', '/es/news', '/es/competitions']);
+    expect(bottomBarItems('/competitions', 'en').filter((t) => t.active).map((t) => t.label)).toEqual(['Leagues']);
+    expect(bottomBarItems('/nope', 'en').filter((t) => t.active)).toHaveLength(0);
   });
 
   it('opens each path on the dial of its section', () => {
@@ -378,41 +371,49 @@ describe('bottomBarItems', () => {
     expect(pathSection('/es/c/liga-mx/2026-apertura/news')).toBe('leagues');
   });
 
-  it('shows the open competition\'s own sections inside it', () => {
+  it('caps competition bottom-bar slots to four primary sections and surfaces an active overflow section', () => {
     const tabs = bottomBarItems('/c/liga-mx/2026-apertura/standings', 'en');
-    expect(tabs.map((t) => t.label)).toEqual(['Liguilla', 'Standings', 'Matches', 'Teams', 'Players', 'News']);
-    // Every slot is a destination: the centre button, not an item, is the way
-    // to the full list.
+    expect(tabs.map((t) => t.label)).toEqual(['Liguilla', 'Standings', 'Matches', 'Teams']);
     expect(tabs.every((t) => t.href.startsWith('/c/liga-mx/2026-apertura'))).toBe(true);
+
+    // Visiting an overflow section (Players or News) surfaces it in slot 4 so
+    // the reader always sees their current route highlighted in the bar.
+    expect(bottomBarItems('/c/liga-mx/2026-apertura/players', 'en').map((t) => t.label)).toEqual([
+      'Liguilla', 'Standings', 'Matches', 'Players',
+    ]);
+    expect(bottomBarItems('/c/liga-mx/2026-apertura/news', 'en').map((t) => t.label)).toEqual([
+      'Liguilla', 'Standings', 'Matches', 'News',
+    ]);
+    // A plain league without a bracket keeps Standings, Matches, Teams, News.
+    expect(bottomBarItems('/c/premier-league/2026-27/standings', 'en').map((t) => t.label)).toEqual([
+      'Standings', 'Matches', 'Teams', 'News',
+    ]);
   });
 
-  // A cup has a fifth section (its bracket), and it is the headline one. It
-  // stays in the bar rather than being the one thing hidden behind a hamburger.
+  // A cup keeps its bracket root as slot 1 in the bar.
   it('keeps a cup root in the bar', () => {
     expect(bottomBarItems('/c/world-cup/2026/matches', 'en').map((t) => t.label)).toEqual([
-      'Bracket', 'Standings', 'Matches', 'Teams', 'Players', 'News',
+      'Bracket', 'Standings', 'Matches', 'Teams',
     ]);
     expect(bottomBarItems('/c/leagues-cup/2026/matches', 'en')[0].label).toBe('Knockout');
   });
 
-  it('never carries more than six slots on any route', () => {
-    const paths = ['/', '/teams', '/news'];
+  it('never carries more than four slots on any route', () => {
+    const paths = ['/', '/teams', '/news', '/competitions'];
     for (const c of listCompetitions()) {
       const rc = resolveSeason(c.id)!;
       for (const s of competitionSections(rc, 'en')) paths.push(s.href);
     }
     for (const path of paths) {
       const n = bottomBarItems(path, 'en').length;
-      // Two off a competition: the page itself is the centre button.
-      expect(n).toBeGreaterThanOrEqual(2);
-      expect(n).toBeLessThanOrEqual(6);
+      expect(n).toBeGreaterThanOrEqual(1);
+      expect(n).toBeLessThanOrEqual(4);
     }
   });
 
-  // Off a competition the page the reader is on is the centre, not a slot.
-  it('marks exactly one slot active inside a competition, and none off one', () => {
-    for (const path of ['/', '/teams', '/news']) {
-      expect(bottomBarItems(path, 'en').filter((t) => t.active)).toHaveLength(0);
+  it('marks exactly one slot active on every known route', () => {
+    for (const path of ['/', '/teams', '/news', '/competitions']) {
+      expect(bottomBarItems(path, 'en').filter((t) => t.active)).toHaveLength(1);
     }
     const paths: string[] = [];
     for (const c of listCompetitions()) {
@@ -437,9 +438,9 @@ describe('bottomBarItems', () => {
   });
 
   it('translates every label', () => {
-    expect(bottomBarItems('/es/teams', 'es').map((t) => t.label)).toEqual(['Inicio', 'Noticias']);
+    expect(bottomBarItems('/es/teams', 'es').map((t) => t.label)).toEqual(['Inicio', 'Equipos', 'Noticias', 'Ligas']);
     expect(bottomBarItems('/c/liga-mx/2026-apertura/standings', 'es').map((t) => t.label)).toEqual([
-      'Liguilla', 'Clasificación', 'Partidos', 'Equipos', 'Jugadores', 'Noticias',
+      'Liguilla', 'Clasificación', 'Partidos', 'Equipos',
     ]);
   });
 
@@ -447,10 +448,10 @@ describe('bottomBarItems', () => {
   // invented, so the bar cannot drop a Spanish reader back into English.
   it('carries a locale prefix onto every slot, and only when there is one', () => {
     expect(bottomBarItems('/es/teams', 'es').map((t) => t.href)).toEqual([
-      '/es', '/es/news',
+      '/es', '/es/teams', '/es/news', '/es/competitions',
     ]);
     expect(bottomBarItems('/teams', 'en').map((t) => t.href)).toEqual([
-      '/', '/news',
+      '/', '/teams', '/news', '/competitions',
     ]);
     for (const t of bottomBarItems('/es/c/world-cup/2026/standings', 'es')) {
       expect(t.href.startsWith('/es/c/world-cup/2026')).toBe(true);
@@ -459,7 +460,7 @@ describe('bottomBarItems', () => {
 
   it('still marks one slot active under a locale prefix', () => {
     expect(bottomBarItems('/es/c/liga-mx/2026-apertura/matches', 'es').filter((t) => t.active)).toHaveLength(1);
-    expect(centrePage('/es/teams', 'es')?.href).toBe('/es/teams');
+    expect(bottomBarItems('/es/teams', 'es').filter((t) => t.active).map((t) => t.href)).toEqual(['/es/teams']);
   });
 
   // The competition you are inside keeps the season you are on -- the bar must

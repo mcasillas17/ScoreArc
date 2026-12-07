@@ -38,7 +38,6 @@ const ICON = {
 const homeIcon = <svg {...ICON}><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z" /></svg>;
 const teamsIcon = <svg {...ICON}><circle cx="9" cy="8" r="3" /><path d="M3 20a6 6 0 0 1 12 0" /><circle cx="17" cy="9" r="2.2" /><path d="M15.5 20a5 5 0 0 1 5.5-4.6" /></svg>;
 const playersIcon = <svg {...ICON}><circle cx="12" cy="7" r="3.4" /><path d="M5 21a7 7 0 0 1 14 0" /></svg>;
-const simulateIcon = <svg {...ICON}><path d="M4 18V6M10 18v-7M16 18v-4M20 18V9" /></svg>;
 const bracketIcon = <svg {...ICON}><path d="M6 4v4a3 3 0 0 0 3 3h2" /><path d="M6 20v-4a3 3 0 0 1 3-3h2" /><circle cx="18" cy="12" r="2" /><path d="M11 12h5" /><circle cx="5" cy="4" r="1.5" /><circle cx="5" cy="20" r="1.5" /></svg>;
 const browseIcon = <svg {...ICON}><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" /></svg>;
 const tableIcon = <svg {...ICON}><line x1="4" y1="6" x2="20" y2="6" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="18" x2="14" y2="18" /></svg>;
@@ -242,20 +241,22 @@ export interface BottomBarItem {
   active: boolean;
 }
 
+/** Maximum tabs flanking the centre orb in the phone's bottom bar (2 left + 2 right). */
+const MAX_MOBILE_BAR_TABS = 4;
+
 /**
  * What the phone's bottom bar shows on a given path.
  *
- * The bar is the phone's *only* standing navigation, so it has to be
- * contextual: inside a competition it carries that competition's own sections
- * — the pattern `main` had before E14, where the fixed bar was the section nav
- * and nothing else competed with it. Off a competition there are no sections to
- * show, so it carries the site's three real pages; the way into the full list
- * of competitions is the bar's centre button, not an item. Player discovery
- * belongs to each competition; there is no global roster fan-out. Simulate
- * remains a label rather than a destination.
+ * Keeps a predictable 4-slot layout (2 left, centre orb, 2 right) on every
+ * route so thumb targets stay >=73px wide and never teleport between pages:
+ * - Off a competition: always Home, Teams, News, and Leagues (/competitions)
+ *   in fixed slots, lighting whichever page is active in place.
+ * - Inside a competition: up to 4 primary sections (keeping the root bracket/
+ *   Liguilla, Standings, Matches, and Teams/News). If the reader is on an
+ *   overflow section (e.g. Players or News on a 6-section tournament), slot 4
+ *   surfaces that active section while the open wheel lists every section.
  *
- * Pure and path-derived, like every other matcher here, so which items a path
- * produces is testable without rendering.
+ * Pure and path-derived so slot selection is testable without rendering.
  */
 export function bottomBarItems(pathname: string, locale: Locale, view: View = 'all', params = new URLSearchParams()): BottomBarItem[] {
   const prefix = localePrefix(pathname);
@@ -267,21 +268,36 @@ export function bottomBarItems(pathname: string, locale: Locale, view: View = 'a
     active: i.match(pathname),
   });
   const rc = activeCompetition(pathname);
-  if (rc) return competitionSections(rc, locale, prefix).map(entry);
-  // The page the reader is on is the bar's centre button, so it is not also a
-  // tab: the other two pages sit one either side of it.
+  if (rc) {
+    const all = competitionSections(rc, locale, prefix).map(entry);
+    if (all.length <= MAX_MOBILE_BAR_TABS) return all;
+    const base = `/c/${rc.competition.id}/${rc.season.id}`;
+    const hasRoot = stripLocale(all[0].href) === base;
+    // Leagues without a bracket root prioritize Standings, Matches, Teams, News
+    // (leaving Players in the wheel); cups with a bracket prioritize Bracket,
+    // Standings, Matches, Teams (leaving Players & News in the wheel).
+    const primary = hasRoot
+      ? all.slice(0, MAX_MOBILE_BAR_TABS)
+      : [...all.filter((s) => !stripLocale(s.href).endsWith('/players')).slice(0, MAX_MOBILE_BAR_TABS)];
+    const activeTab = all.find((s) => s.active);
+    if (activeTab && !primary.some((s) => s.key === activeTab.key)) {
+      return [...primary.slice(0, MAX_MOBILE_BAR_TABS - 1), activeTab];
+    }
+    return primary;
+  }
+  const t = getTranslator(locale);
   const site = siteItems(locale, prefix, view, params);
-  return site.filter((i) => !i.match(pathname) || site.every((o) => !o.match(pathname))).map(entry);
-}
-
-/**
- * The site page the bar's centre button stands for, off a competition: Teams
- * on `/teams`, News on `/news`. Undefined on Home and anywhere else, where the
- * centre is the ScoreArc mark and opens the competitions.
- */
-export function centrePage(pathname: string, locale: Locale): NavItem | undefined {
-  if (activeCompetition(pathname)) return undefined;
-  return siteItems(locale, localePrefix(pathname)).slice(1).find((i) => i.match(pathname));
+  const directoryHref = collectionHref(withLocale(prefix, '/competitions'), params, view);
+  const directory: NavItem = {
+    href: directoryHref,
+    label: t('nav.leagues'),
+    icon: browseIcon,
+    match: (p) => {
+      const path = stripLocale(p);
+      return path === '/competitions' || path.startsWith('/competitions/');
+    },
+  };
+  return [...site, directory].map(entry);
 }
 
 /** A section of the site that has a dial of its own. */
@@ -291,13 +307,15 @@ export type DialSection = 'leagues' | 'teams' | 'players' | 'news';
  * The section whose dial a path opens on.
  *
  * Teams and News have pages, and their dials belong to them. Everything else
- * — Home, and every page of a competition — opens on the leagues. Players has
- * no page of its own: its dial is only ever picked.
+ * — Home, Competitions, and every page of a competition — opens on the leagues.
+ * Players has no page of its own: its dial is only ever picked.
  */
 export function pathSection(pathname: string): DialSection {
-  const page = centrePage(pathname, 'en');
-  if (!page) return 'leagues';
-  return stripLocale(page.href) === '/teams' ? 'teams' : 'news';
+  if (activeCompetition(pathname)) return 'leagues';
+  const path = stripLocale(pathname);
+  if (path === '/teams' || path.startsWith('/teams/')) return 'teams';
+  if (path === '/news' || path.startsWith('/news/')) return 'news';
+  return 'leagues';
 }
 
 /** The id the team list gives the first team under an initial. */
@@ -379,15 +397,10 @@ export default function SiteNav() {
   const letterTarget = useRef<HTMLElement | null>(null);
   const swallowClick = useRef(false);
 
-  // Named, not linked. The nav is where the site says what it is, and a link
-  // to a 404 is worse than an honest label.
-  const soonItems = [
-    { label: t('nav.simulate'), icon: simulateIcon },
-  ];
   const barItems = bottomBarItems(pathname, locale, view, params);
   const [barLeft, barRight] = splitAround(barItems);
+  const allCompetitionTabs = active ? competitionSections(active, locale, prefix) : [];
 
-  const page = centrePage(pathname, locale);
   const onTeams = stripLocale(pathname) === '/teams';
 
   // The directory can stream in or change with a local team search.
@@ -650,10 +663,7 @@ export default function SiteNav() {
     </Link>
   );
 
-  const centreLabel = active ? null : page?.label ?? t('nav.competitions');
-  const centreMark = page ? (
-    <span className="sn-centre-icon">{page.icon}</span>
-  ) : active ? (
+  const centreMark = active ? (
     <CompetitionMark
       logo={active.competition.logo}
       logoInvert={active.competition.logoInvert}
@@ -665,9 +675,20 @@ export default function SiteNav() {
     // eslint-disable-next-line @next/next/no-img-element
     <img src={MARK_SRC} alt="" width={36} height={36} />
   );
+  const expanded = hovered || pinned;
+  const hasOffArcRailItems = dialItems.length > RAIL_REACH_EXPANDED * 2 + 1;
 
   return (
     <>
+    <div
+      className="sn-scrim"
+      data-visible={expanded || undefined}
+      aria-hidden="true"
+      onClick={() => {
+        setPinned(false);
+        setHovered(false);
+      }}
+    />
     <nav
       className="sn"
       data-pinned={pinned || undefined}
@@ -724,21 +745,12 @@ export default function SiteNav() {
 
       <div className="sn-site">
         {browse(false)}
-        {/* No `aria-disabled`: it is ignored on a bare span with no role, so
-            it only ever reassured us. The visible "soon" badge is real text
-            inside the item, so a screen reader reads "Simulate soon" and the
-            absence of a link does the rest. */}
-        {soonItems.map((item) => (
-          <span key={item.label} className="sn-item sn-item--soon">
-            <span className="sn-label">{item.label}</span>
-            <span className="sn-soon">{t('nav.soon')}</span>
-          </span>
-        ))}
       </div>
 
       {/* Two levels: the sections inside, the picked section's dial outside. */}
       <div className="sn-levels">{levelSlots(LEVEL_STEP_DEG)}</div>
       {dial('rail')}
+      {hasOffArcRailItems && <p className="sn-dial-hint" aria-hidden="true">{t('nav.dialHint')}</p>}
 
       <button
         type="button"
@@ -763,9 +775,9 @@ export default function SiteNav() {
     </nav>
 
     {/* The phone's one control: fixed to the bottom, inside thumb reach. At
-        rest it carries the current context's sections either side of a centre
-        button; scrolling down shrinks it to the button alone; the button, or a
-        swipe up, raises the wheel. Hidden on desktop (CSS). */}
+        rest it carries up to four sections either side of a centre button;
+        scrolling down shrinks it to the button alone; the button, or a swipe
+        up, raises the wheel. Hidden on desktop (CSS). */}
     <nav
       className="sn-tabs"
       data-shrunk={shrunk || undefined}
@@ -806,13 +818,10 @@ export default function SiteNav() {
         className="sn-centre"
         aria-expanded={open}
         aria-controls="sn-wheel"
-        // The name has to contain the words on the button (WCAG 2.5.3): a
-        // voice user says what they see, and "Open navigation" was not it.
-        aria-label={centreLabel ? `${centreLabel}, ${t('nav.openWheel')}` : t('nav.openWheel')}
+        aria-label={t('nav.openWheel')}
         onClick={openWheel}
       >
         <span className="sn-centre-mark">{centreMark}</span>
-        {centreLabel && <span className="sn-centre-label">{centreLabel}</span>}
       </button>
       <div className="sn-tabs-group">{barRight.map((tab) => tabLink(tab, 'bottom-bar'))}</div>
     </nav>
@@ -826,25 +835,46 @@ export default function SiteNav() {
         aria-modal="true"
         aria-label={levels.find((lv) => lv.section === section)?.label}
       >
-        <button type="button" className="sn-wheel-backdrop" aria-label={t('nav.closeWheel')} onClick={closeWheel} />
+        <div className="sn-wheel-backdrop" aria-hidden="true" onClick={closeWheel} />
         <div className="sn-wheel-disc" aria-hidden />
-        {browse(true)}
+        <div className="sn-wheel-top">
+          {allCompetitionTabs.length > MAX_MOBILE_BAR_TABS && (
+            <nav className="sn-wheel-comp-sections" aria-label={t('nav.sections')}>
+              {allCompetitionTabs.map((s) => {
+                const on = s.match(pathname);
+                return (
+                  <Link
+                    key={s.href}
+                    href={s.href}
+                    className={`sn-wheel-pill${on ? ' sn-wheel-pill--active' : ''}`}
+                    aria-current={on ? 'page' : undefined}
+                    onClick={() => {
+                      trackEvent('Section opened', { section: s.label, surface: 'sitenav' });
+                      close();
+                    }}
+                  >
+                    {s.label}
+                  </Link>
+                );
+              })}
+            </nav>
+          )}
+          {browse(true)}
+        </div>
         {dial('wheel')}
         {/* The same two levels as the rail: the sections fan inside the rim. */}
         <div className="sn-wheel-sections">{levelSlots(SECTION_STEP_DEG)}</div>
-        <Link
-          href={items[0].href}
+        <button
+          type="button"
           className="sn-wheel-hub"
-          aria-label={t('common.scoreArcHome')}
-          // The hub is the old drawer's Home item, and reports as it did.
-          onClick={() => {
-            trackEvent('Section opened', { section: items[0].label, surface: 'sitenav' });
-            close();
-          }}
+          aria-label={t('nav.closeWheel')}
+          onClick={closeWheel}
         >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={MARK_SRC} alt="" width={40} height={40} />
-        </Link>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+            <line x1="6" y1="6" x2="18" y2="18" />
+            <line x1="18" y1="6" x2="6" y2="18" />
+          </svg>
+        </button>
       </div>
     )}
     </>
