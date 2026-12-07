@@ -50,11 +50,17 @@ interface Props {
   // rendered here, including MLS's merged overall table, since only zones of
   // kind `champion` ever consult it.
   rounds?: number;
+  /**
+   * A round-robin league with no knockout stage anywhere in the edition: its
+   * form can never include a match decided after extra time, so the season
+   * scope note leaves that clause out.
+   */
+  leagueOnly?: boolean;
 }
 
 const REFRESH_MS = 30_000;
 
-export default function StandingsLive({ live = true, hasLeaders = true, hasScores = true, initialGroups, initialScorers, initialAssists, apiBase, teamBase, playerBase, playersHref, teamStyle = 'flag', showThirdPlace = true, qualification, zones, rounds }: Props) {
+export default function StandingsLive({ live = true, hasLeaders = true, hasScores = true, initialGroups, initialScorers, initialAssists, apiBase, teamBase, playerBase, playersHref, teamStyle = 'flag', showThirdPlace = true, qualification, zones, rounds, leagueOnly = false }: Props) {
   const t = useTranslations();
   const [groups, setGroups] = useState<Group[]>(initialGroups);
   const [scorers, setScorers] = useState<StatLeader[]>(initialScorers);
@@ -132,10 +138,10 @@ export default function StandingsLive({ live = true, hasLeaders = true, hasScore
     : formStatus === 'updating' && formShown ? 'standings.formUpdating' as const
     : null;
   // One caption: the live status (if any) followed by the standing scope note.
-  const formCaption = [
-    formNotice ? t(formNotice) : null,
-    form?.scope && formShown ? t(`standings.formScope.${form.scope}`) : null,
-  ].filter(Boolean).join(' ');
+  const scopeNote = form?.scope && formShown
+    ? t(form.scope === 'season' && leagueOnly ? 'standings.formScope.league' : `standings.formScope.${form.scope}`)
+    : null;
+  const formCaption = [formNotice ? t(formNotice) : null, scopeNote].filter(Boolean).join(' ');
   const formNotes = formCaption ? (
     <p className="sf-note" role={formNotice ? 'status' : undefined}>{formCaption}</p>
   ) : null;

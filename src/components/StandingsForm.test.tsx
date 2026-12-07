@@ -373,6 +373,22 @@ it('explains form above the best-third table, the first with badges on a group p
   expect(notes[0].compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
+it('drops the extra-time clause from the season scope note on a round-robin league only', async () => {
+  const seasonForm = { ...form, scope: 'season' };
+  const note = async (leagueOnly: boolean) => {
+    formResponses = [seasonForm];
+    const { container, unmount } = render(<I18nProvider locale="en">
+      <StandingsLive initialGroups={groups} initialScorers={[]} initialAssists={[]} apiBase={API} showThirdPlace={false} leagueOnly={leagueOnly} />
+    </I18nProvider>);
+    await screen.findAllByRole('list', { name: /Austin FC/ });
+    const text = container.querySelector('.sf-note')!.textContent;
+    unmount();
+    return text;
+  };
+  expect(await note(true)).toBe('Form: up to five latest results this season, newest first.');
+  expect(await note(false)).toMatch(/extra time/);
+});
+
 it('treats a malformed team entry as a failed load rather than crashing the table', async () => {
   formResponses = [{ scope: 'season', matches: [], teams: { a: { status: 'available' } } }];
   mount();
