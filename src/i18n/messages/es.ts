@@ -326,6 +326,8 @@ export const es = {
   'bracket.zoomOut': 'Alejar',
   'bracket.resetZoom': 'Restablecer zoom',
   'bracket.zoomIn': 'Acercar',
+  'bracket.replay': 'Repetir rondas',
+  'bracket.skipReplay': 'Saltar',
   'bracket.competitionEmblem': 'Emblema de la competición',
   'bracket.championFlag': 'Bandera del campeón',
   'bracket.closeCelebration': 'Cerrar celebración',

@@ -1,7 +1,7 @@
 'use client';
 
 import { imageThumbnail } from '@/lib/imageThumbnail';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type SVGProps } from 'react';
 import type { BracketRound, BracketMatch, BracketTeam } from '@/server/data/types';
 import { type ChampionTitleKey, type TeamStyle } from '@/server/data/competitions';
 import MatchDetailPopup, { type MatchSummary } from './MatchDetailPopup';
@@ -195,41 +195,63 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
   // Deepest ring any team reached, and the sim end-point. simRound counts ROUNDS
   // played: a team's flag at depth d appears at simRound >= d (it hopped in) and
   // greys at simRound >= d+1 (it then lost that round) — so +1 lets the last
-  // completed round's result resolve. The whole tournament plays forward on load.
+  // completed round's result resolve.
   const maxDepth = journeys.reduce((m, j) => Math.max(m, j.positions.length - 1), 0);
   const simTarget = maxDepth + 1;
   const targetRef = useRef(simTarget);
   targetRef.current = simTarget;
 
-  const [simRound, setSimRound] = useState(0);
-  const initDone = useRef(false);
+  // A bracket rests on its resolved state, so the very first paint already shows
+  // every decided round and the crown. The round-by-round play-through is opt-in
+  // (Replay rounds); replayRound is how far it has got, null at rest. Resting at
+  // simTarget also means newly decided rounds (live polls, predictions) show up
+  // without any bookkeeping.
+  const [replayRound, setReplayRound] = useState<number | null>(null);
+  // matchMedia can't be read during render without a hydration mismatch, so the
+  // control stays away until the effect has checked the reader's preference.
+  const [motionAllowed, setMotionAllowed] = useState(false);
   useEffect(() => {
-    const reduce =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    // reduced-motion: snap to the final resolved state, no round-by-round play.
-    if (reduce) {
-      setSimRound(targetRef.current);
-      initDone.current = true;
+    const query = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    if (!query) {
+      setMotionAllowed(true);
       return;
     }
-    setSimRound(0);
+    const sync = () => setMotionAllowed(!query.matches);
+    sync();
+    query.addEventListener?.('change', sync);
+    return () => query.removeEventListener?.('change', sync);
+  }, []);
+  const replayAvailable = mode === 'live' && motionAllowed && maxDepth > 0;
+  const replaying = replayRound !== null && replayAvailable;
+  const simRound = replayRound !== null && replayAvailable ? replayRound : simTarget;
+  const replayActive = replayRound !== null;
+  useEffect(() => {
+    if (!replayActive) return;
+    if (!replayAvailable) {
+      setReplayRound(null);
+      return;
+    }
     let d = 0;
     const id = setInterval(() => {
       d += 1;
-      setSimRound(d);
-      // read the LIVE target so a mid-intro deepening extends the play (no stall)
-      if (d >= targetRef.current) {
-        clearInterval(id);
-        initDone.current = true;
-      }
-    }, 2000); // 2s between ring jumps — a calmer level-by-level play-through
+      // read the LIVE target so a mid-replay deepening extends the play (no stall)
+      setReplayRound(d >= targetRef.current ? null : d);
+    }, 550);
     return () => clearInterval(id);
-  }, []);
-  // After the intro, keep up with newly-decided rounds (advance, don't replay).
+  }, [replayActive, replayAvailable]);
+
+  // Flags and routes glide in when they appear, but only for rounds that appear
+  // after the bracket has settled (replay, live updates). What is already
+  // resolved on load, or snapped to by Skip, must not animate in as if new.
+  // Each element captures this once, at mount.
+  const [settling, setSettling] = useState(true);
   useEffect(() => {
-    if (initDone.current) setSimRound((s) => Math.max(s, simTarget));
-  }, [simTarget]);
+    if (settling) setSettling(false);
+  }, [settling]);
+  const skipReplay = () => {
+    setSettling(true);
+    setReplayRound(null);
+  };
 
   // The CHAMPION is the effective winner of the FINAL (the innermost ring).
   const championNode = rings[geom.length - 1]?.find((n) => n.isWinner) ?? null;
@@ -449,8 +471,8 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
                   return (
                     <>
                       {/* luminous underlay */}
-                      <path
-                        className="bracket-conn-draw"
+                      <RouteDraw
+                        still={settling}
                         d={d}
                         fill="none"
                         stroke={winColor}
@@ -461,8 +483,8 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
                         pathLength={1}
                       />
                       {/* crisp national-colour line */}
-                      <path
-                        className="bracket-conn-draw"
+                      <RouteDraw
+                        still={settling}
                         d={d}
                         fill="none"
                         stroke={winColor}
@@ -496,8 +518,8 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
               />
               {championLine && (
                 <>
-                  <path
-                    className="bracket-conn-draw"
+                  <RouteDraw
+                    still={settling}
                     d={`M ${node.x} ${node.y} L ${inner.x} ${inner.y}`}
                     fill="none"
                     stroke={colorFor(node.team, tint('#e8b84b'))}
@@ -507,8 +529,8 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
                     filter="url(#conn-glow)"
                     pathLength={1}
                   />
-                  <path
-                    className="bracket-conn-draw"
+                  <RouteDraw
+                    still={settling}
                     d={`M ${node.x} ${node.y} L ${inner.x} ${inner.y}`}
                     fill="none"
                     stroke={colorFor(node.team, tint('#e8b84b'))}
@@ -742,6 +764,7 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
                 from={from}
                 geom={geom}
                 greyed={greyed}
+                still={settling}
                 mode={mode}
                 openTie={tieControls?.open}
                 teamStyle={teamStyle}
@@ -861,6 +884,18 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
       </svg>
       </BracketZoom>
 
+      {replayAvailable && (
+        <div className="bracket-replay-bar">
+          <button
+            type="button"
+            className="bracket-replay-btn"
+            onClick={replaying ? skipReplay : () => setReplayRound(0)}
+          >
+            {t(replaying ? 'bracket.skipReplay' : 'bracket.replay')}
+          </button>
+        </div>
+      )}
+
       {detail && (
         <MatchDetailPopup
           teamStyle={teamStyle}
@@ -874,6 +909,13 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
       )}
     </div>
   );
+}
+
+/** A winner-route stroke that draws itself in as it appears, unless it appeared
+ *  already settled (`still`, read once at mount). */
+function RouteDraw({ still, ...path }: { still: boolean } & SVGProps<SVGPathElement>) {
+  const [settled] = useState(still);
+  return <path {...path} className={settled ? 'bracket-conn-draw bracket-conn-draw--still' : 'bracket-conn-draw'} />;
 }
 
 /** A circular image disc filling its clip circle. */
@@ -1104,6 +1146,7 @@ function InnerHop({
   from,
   geom,
   greyed,
+  still,
   mode,
   openTie,
   teamStyle,
@@ -1115,6 +1158,8 @@ function InnerHop({
   from: JourneyStop;
   geom: RingGeom[];
   greyed: boolean;
+  /** Appeared already settled: skip the glide in. Read once, at mount. */
+  still: boolean;
   mode: BracketMode;
   openTie?: (match: BracketMatch) => void;
   teamStyle: TeamStyle;
@@ -1173,7 +1218,8 @@ function InnerHop({
     offsetPath: `path('${motionPath}')`,
     offsetRotate: '0deg',
   } as CSSProperties;
-  const cls = `bracket-disc bracket-hop${interactive ? ' bracket-disc--clickable' : ''}${greyed ? ' bracket-disc--eliminated' : ''}`;
+  const [settled] = useState(still);
+  const cls = `bracket-disc bracket-hop${settled ? ' bracket-hop--still' : ''}${interactive ? ' bracket-disc--clickable' : ''}${greyed ? ' bracket-disc--eliminated' : ''}`;
 
   const handleClick = () => {
     if (openTie && tie) openTie(tie);

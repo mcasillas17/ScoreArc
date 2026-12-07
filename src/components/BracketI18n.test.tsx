@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { COMPETITIONS } from '@/server/data/competitions';
@@ -8,6 +8,7 @@ import type { BracketMatch, BracketRound } from '@/server/data/types';
 import BracketInteractive, { mergeRounds } from './BracketInteractive';
 import { bracketShapeFor } from './bracketShape';
 import ChampionCelebration from './ChampionCelebration';
+import RadialBracket from './RadialBracket';
 
 vi.mock('next/navigation', () => ({
   usePathname: () => window.location.pathname,
@@ -268,5 +269,105 @@ describe('bracket localization', () => {
     expect(sharedUrl.pathname).toBe('/es/c/leagues-cup/2026');
     expect(sharedUrl.searchParams.get('c')).toBe('MEX');
     expect(sharedUrl.searchParams.get('name')).toBe('México');
+  });
+});
+
+describe('bracket resolved on load', () => {
+  const decided = (
+    id: string, round: BracketMatch['round'], home: ReturnType<typeof team>, away: ReturnType<typeof team>,
+  ): BracketMatch => ({
+    ...match(0), id, round, home, away, homeScore: 2, awayScore: 1, state: 'finished', winnerId: home.id,
+  });
+  const [mex, can, bra, jpn, ger, par, ned, mar] = Object.values(championTeams);
+  const concluded: BracketRound[] = [
+    { slug: 'quarterfinals', matches: [decided('q0', 'quarterfinals', mex, can), decided('q1', 'quarterfinals', bra, jpn), decided('q2', 'quarterfinals', ger, par), decided('q3', 'quarterfinals', ned, mar)] },
+    { slug: 'semifinals', matches: [decided('s0', 'semifinals', mex, bra), decided('s1', 'semifinals', ger, ned)] },
+    { slug: 'final', matches: [decided('f0', 'final', mex, ger)] },
+  ];
+  const motion = (reduce: boolean) => vi.stubGlobal('matchMedia', vi.fn(() => ({
+    matches: reduce, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  })));
+  const radial = (props: { rounds?: BracketRound[]; mode?: 'live' | 'predict' } = {}) => (
+    <I18nProvider locale="en">
+      <RadialBracket
+        rounds={props.rounds ?? concluded} mode={props.mode} apiBase="/api/leagues-cup/2026" teamStyle="crest"
+        emblem={leaguesCup.emblem} shape={bracketShapeFor(season)}
+      />
+    </I18nProvider>
+  );
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('crowns a concluded bracket on first paint and replays it on request', () => {
+    motion(false);
+    vi.useFakeTimers();
+    const { container } = render(radial());
+    expect(container.querySelector('.champ-crown')).not.toBeNull();
+    expect(container.querySelectorAll('.bracket-hop').length).toBeGreaterThan(0);
+    expect(container.querySelectorAll('.bracket-hop:not(.bracket-hop--still)')).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Replay rounds' }));
+    expect(container.querySelector('.champ-crown')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Replay rounds' })).toBeNull();
+
+    act(() => { vi.advanceTimersByTime(549); });
+    expect(container.querySelector('.champ-crown')).toBeNull();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(container.querySelectorAll('.bracket-hop:not(.bracket-hop--still)').length).toBeGreaterThan(0);
+    act(() => { vi.advanceTimersByTime(550 * 3); });
+    expect(container.querySelector('.champ-crown')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Replay rounds' })).toBeTruthy();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('skips a replay straight to the resolved bracket and stops its timer', () => {
+    motion(false);
+    vi.useFakeTimers();
+    const { container, unmount } = render(radial());
+    fireEvent.click(screen.getByRole('button', { name: 'Replay rounds' }));
+    expect(vi.getTimerCount()).toBe(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
+    expect(container.querySelector('.champ-crown')).not.toBeNull();
+    expect(container.querySelectorAll('.bracket-hop:not(.bracket-hop--still)')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Replay rounds' })).toBeTruthy();
+    expect(vi.getTimerCount()).toBe(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Replay rounds' }));
+    expect(vi.getTimerCount()).toBe(1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('leaves out the replay control under reduced motion but still shows the crown', () => {
+    motion(true);
+    const { container } = render(radial());
+    expect(container.querySelector('.champ-crown')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Replay rounds' })).toBeNull();
+  });
+
+  it('offers no replay in predict mode or before any round is decided', () => {
+    motion(false);
+    render(radial({ mode: 'predict' }));
+    expect(screen.queryByRole('button', { name: 'Replay rounds' })).toBeNull();
+    cleanup();
+    render(radial({ rounds }));
+    expect(screen.queryByRole('button', { name: 'Replay rounds' })).toBeNull();
+  });
+
+  it('localizes the replay control', () => {
+    motion(false);
+    render(<I18nProvider locale="es"><RadialBracket
+      rounds={concluded} apiBase="/api/leagues-cup/2026" teamStyle="crest" emblem={leaguesCup.emblem}
+      shape={bracketShapeFor(season)}
+    /></I18nProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Repetir rondas' }));
+    expect(screen.getByRole('button', { name: 'Saltar' })).toBeTruthy();
   });
 });

@@ -338,6 +338,8 @@ export const en = {
   'bracket.zoomOut': 'Zoom out',
   'bracket.resetZoom': 'Reset zoom',
   'bracket.zoomIn': 'Zoom in',
+  'bracket.replay': 'Replay rounds',
+  'bracket.skipReplay': 'Skip',
   'bracket.competitionEmblem': 'Competition emblem',
   'bracket.championFlag': 'Champion flag',
   'bracket.closeCelebration': 'Close celebration',
