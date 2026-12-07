@@ -58,12 +58,17 @@ interface Props {
 // than the flag (as in the reference: federation logo smaller than the flag).
 const CREST_R = 25;
 
+// The SVG's viewBox: a square, so HTML laid over it can use plain percentages.
+const VIEW_MIN = -70;
+const VIEW_SIZE = 1140;
+const viewPercent = (coordinate: number) => `${((coordinate - VIEW_MIN) / VIEW_SIZE) * 100}%`;
+
 // Round markers sit on each ring's vertical axis. A ring whose flags leave less
 // than ROUND_LABEL_ROOM between them and the axis (the 32-team ring) moves its
 // marker just inside them; the innermost never comes closer to the hub than the
 // trophy's top edge (64) plus the marker's half-height and a gap.
 const ROUND_LABEL_ROOM = 20;
-const ROUND_LABEL_GAP = 17;
+const ROUND_LABEL_GAP = 22;
 const HUB_CLEARANCE = 78;
 
 function roundLabelRadius(cfg: RingGeom, nodeCount: number): number {
@@ -403,15 +408,14 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
         </div>
       )}
       <BracketZoom>
+      <div className="bracket-frame">
       <svg
-        viewBox="-70 -70 1140 1140"
+        viewBox={`${VIEW_MIN} ${VIEW_MIN} ${VIEW_SIZE} ${VIEW_SIZE}`}
         aria-label={bracketLabel}
         role={tieControls ? 'group' : 'img'}
         style={{
           width: '100%',
           height: 'auto',
-          maxWidth: 820,
-          margin: '0 auto',
           display: 'block',
         }}
       >
@@ -694,23 +698,6 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
             );
           });
         })()}
-
-        {/* (2e) Round markers: a quiet abbreviation on each ring's vertical top
-            axis — the one channel no team or connector crosses — so the rings
-            read as rounds. Decorative: the diagram's label already names them. */}
-        {geom.map((cfg, depth) => (
-          <text
-            key={`round-label-${cfg.slug}`}
-            className="bracket-round-label"
-            x={C.x}
-            y={C.y - roundLabelRadius(cfg, rings[depth]?.length ?? 1)}
-            textAnchor="middle"
-            dominantBaseline="central"
-            aria-hidden="true"
-          >
-            {t(roundShortLabelKey(cfg.slug))}
-          </text>
-        ))}
 
         {/* (2f) Hovered / focused team's journey: its route through every round
             it has reached, lit over the neutral connectors. */}
@@ -1000,6 +987,26 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
           </g>
         )}
       </svg>
+      {/* Round markers: a quiet abbreviation on each ring's vertical top axis —
+          the one channel no team or connector crosses — so the rings read as
+          rounds. They are HTML over the frame, not SVG text, so they render at
+          a true CSS size instead of shrinking with the viewBox on a short
+          desktop. Decorative: the diagram's label already names the rounds. */}
+      <div className="bracket-round-labels" aria-hidden="true">
+        {geom.map((cfg, depth) => (
+          <span
+            key={`round-label-${cfg.slug}`}
+            className="bracket-round-label"
+            style={{
+              left: viewPercent(C.x),
+              top: viewPercent(C.y - roundLabelRadius(cfg, rings[depth]?.length ?? 1)),
+            }}
+          >
+            {t(roundShortLabelKey(cfg.slug))}
+          </span>
+        ))}
+      </div>
+      </div>
       </BracketZoom>
 
       {outerMatch.size > 0 && <p className="bracket-hint">{t('bracket.interactHint')}</p>}

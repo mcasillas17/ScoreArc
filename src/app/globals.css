@@ -784,7 +784,6 @@ a.sn-item:hover { color: var(--text); }
 
 .radial-bracket-wrap {
   position: relative;
-  container: bracket-frame / inline-size;
   width: 100%;
   max-width: min(820px, calc(100dvh - 200px));
   margin: 0 auto;
@@ -834,29 +833,40 @@ a.sn-item:hover { color: var(--text); }
   .bracket-team-pill { animation: none; }
 }
 
-/* Quiet round abbreviation on each ring's vertical axis. A dark halo keeps it
-   legible over connector lines and the centre glow without a box behind it. */
-.bracket-round-label {
-  fill: var(--text-muted);
-  font-size: 27px;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  paint-order: stroke;
-  stroke: var(--bg);
-  stroke-width: 0.2em;
-  stroke-linejoin: round;
+/* The square the SVG fills exactly, so a layer inside it lines up with the
+   viewBox. It is the container the round markers size themselves against. */
+.bracket-frame {
+  position: relative;
+  container: bracket-frame / inline-size;
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+}
+
+/* Round abbreviations on each ring's vertical axis. HTML over the SVG rather
+   than SVG text: a user-unit font shrinks with the viewBox, which on a short
+   desktop (1280x700 makes the frame 500px) put it under 12px. The layer takes
+   no pointer events and a dark halo keeps each mark legible over connector
+   lines and the centre glow. */
+.bracket-round-labels {
+  position: absolute;
+  inset: 0;
   pointer-events: none;
+}
+.bracket-round-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  color: var(--text-muted);
+  /* 12px from a 400px frame up (a 1280x600 desktop). Below that the markers
+     follow the frame down: a fixed 12px would reach the flags either side of
+     the 32-team ring's marker. */
+  font-size: min(12px, 3cqw);
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  text-shadow: 0 0 2px var(--bg), 0 0 2px var(--bg), 0 0 3px var(--bg);
   user-select: none;
-}
-/* The font-size is in SVG user units, so it shrinks with the frame (viewBox
-   1140 wide). Stepping it down as the frame widens holds the rendered size at
-   12px or more (size x frame width / 1140) from 520px up to the 820px maximum:
-   27 -> 12.3px at 520, 23 -> 12.1px at 600, 20 -> 12.3px at 700. */
-@container bracket-frame (min-width: 600px) {
-  .bracket-round-label { font-size: 23px; }
-}
-@container bracket-frame (min-width: 700px) {
-  .bracket-round-label { font-size: 20px; }
 }
 
 /* Optional round-by-round replay, below the bracket. Never shown in predict

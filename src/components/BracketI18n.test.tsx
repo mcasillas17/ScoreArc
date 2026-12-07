@@ -467,7 +467,7 @@ describe('bracket resolved on load', () => {
       const { container, unmount } = render(radial());
       const labels = Array.from(container.querySelectorAll('.bracket-round-label'));
       expect(labels.map((el) => el.textContent)).toEqual(['QF', 'SF', 'F']);
-      expect(labels.every((el) => el.getAttribute('aria-hidden') === 'true')).toBe(true);
+      expect(labels.every((el) => el.closest('[aria-hidden="true"]'))).toBe(true);
       unmount();
 
       const { container: es } = render(<I18nProvider locale="es"><RadialBracket
@@ -476,6 +476,21 @@ describe('bracket resolved on load', () => {
       /></I18nProvider>);
       expect(Array.from(es.querySelectorAll('.bracket-round-label')).map((el) => el.textContent))
         .toEqual(['4tos', 'Semi', 'Final']);
+    });
+
+    it('lays the markers over the frame on the vertical axis, outside the SVG', () => {
+      motion(false);
+      const { container } = render(radial());
+      const frame = container.querySelector('.bracket-frame')!;
+      const labels = Array.from(frame.querySelectorAll<HTMLElement>('.bracket-round-label'));
+      // HTML, not SVG text, so the size is real CSS px rather than viewBox units.
+      expect(frame.querySelector('svg .bracket-round-label')).toBeNull();
+      expect(labels).toHaveLength(3);
+      expect(labels.every((el) => el.style.left === '50%')).toBe(true);
+      // Outermost ring first, so each inner ring's marker sits lower in the frame.
+      const tops = labels.map((el) => parseFloat(el.style.top));
+      expect(tops).toEqual([...tops].sort((a, b) => a - b));
+      expect(tops.every((top) => top > 0 && top < 50)).toBe(true);
     });
 
     it('explains the interaction below the live bracket, in the reader’s language', () => {

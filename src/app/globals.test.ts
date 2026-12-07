@@ -118,27 +118,38 @@ describe('responsive competition main layout', () => {
 });
 
 describe('radial bracket round labels', () => {
-  // The label's font-size is in SVG user units, so it renders at
-  // size x frameWidth / 1140 px. The SVG is as wide as its frame: 820px at most,
-  // down to 520px on a 1280x720 laptop.
-  function labelFontSize(frameWidth: number): number {
-    let size = 0;
-    stylesheet.walkRules('.bracket-round-label', (rule) => {
-      const parent = rule.parent as unknown as { name?: string; params?: string };
-      const minWidth = parent?.name === 'container'
-        ? Number(parent.params?.match(/^bracket-frame \(min-width:\s*(\d+)px\)$/)?.[1])
-        : 0;
-      if (Number.isNaN(minWidth) || frameWidth < minWidth) return;
-      const declaration = rule.nodes.find((n) => n.type === 'decl' && n.prop === 'font-size');
-      if (declaration?.type === 'decl') size = parseFloat(declaration.value);
+  // The markers are HTML over the square frame, sized in CSS px against the
+  // frame's own width (cqw), not SVG user units that shrink with the viewBox.
+  // A 1280x700 desktop makes the frame 500px; a 1280x600 one makes it 400px.
+  function declared(selector: string, property: string): string {
+    let value = '';
+    stylesheet.walkRules(selector, (rule) => {
+      const declaration = rule.nodes.find((n) => n.type === 'decl' && n.prop === property);
+      if (declaration?.type === 'decl') value = declaration.value;
     });
-    return size;
+    return value;
   }
 
-  it('renders at 12px or more across the desktop frame widths', () => {
-    for (let frameWidth = 520; frameWidth <= 820; frameWidth += 10) {
-      expect(labelFontSize(frameWidth) * frameWidth / 1140).toBeGreaterThanOrEqual(12);
+  function renderedFontSize(frameWidth: number): number {
+    const value = declared('.bracket-round-label', 'font-size');
+    const capped = value.match(/^min\(([\d.]+)px,\s*([\d.]+)cqw\)$/);
+    if (capped) return Math.min(Number(capped[1]), (Number(capped[2]) * frameWidth) / 100);
+    const fixed = value.match(/^([\d.]+)px$/);
+    if (fixed) return Number(fixed[1]);
+    throw new Error(`unsupported round label font-size: ${value}`);
+  }
+
+  it('renders at 12px or more at every desktop frame width, short windows included', () => {
+    for (let frameWidth = 400; frameWidth <= 820; frameWidth += 10) {
+      expect(renderedFontSize(frameWidth)).toBeGreaterThanOrEqual(12);
     }
+    expect(renderedFontSize(500)).toBe(12);
+  });
+
+  it('measures cqw against the frame that wraps the SVG', () => {
+    expect(declared('.bracket-frame', 'container')).toBe('bracket-frame / inline-size');
+    expect(declared('.bracket-frame', 'position')).toBe('relative');
+    expect(declared('.bracket-round-labels', 'pointer-events')).toBe('none');
   });
 });
 
