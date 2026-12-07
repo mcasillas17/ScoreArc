@@ -17,7 +17,7 @@ export const StandingsFormContext = createContext<{ form: StandingsForm; onOpen:
 
 /** The result chips of a form row: each is a button opening its match. */
 export function FormChips({ items, label, className, buttonClassName, onOpen, trailing }: {
-  items: { match: Match; result: TeamResult; label: string }[];
+  items: { match: Match; result: TeamResult; label: string; className?: string }[];
   label: string;
   className?: string;
   buttonClassName: string;
@@ -27,8 +27,8 @@ export function FormChips({ items, label, className, buttonClassName, onOpen, tr
 }) {
   const t = useTranslations();
   return <ol className={`tm-form${className ? ` ${className}` : ''}`} aria-label={label}>
-    {items.map(({ match, result, label: itemLabel }) => <li key={match.id}>
-      <button type="button" className={`tm-chip ${buttonClassName} tm-chip--${result}`} aria-label={itemLabel}
+    {items.map(({ match, result, label: itemLabel, className: itemClassName }) => <li key={match.id}>
+      <button type="button" className={`tm-chip ${buttonClassName} tm-chip--${result}${itemClassName ? ` ${itemClassName}` : ''}`} aria-label={itemLabel}
         onClick={() => onOpen(match)}>{resultAbbreviation(t, result)}</button>
     </li>)}
     {trailing && <li>{trailing}</li>}

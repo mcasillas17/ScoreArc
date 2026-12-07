@@ -4332,6 +4332,18 @@ div.mc-match, div.mw-row { cursor: default; }
 .tp-form-button { border: 1px solid var(--hairline); width: 38px; height: 38px; border-radius: 50%; cursor: pointer; }
 .tp-form-button.tp-next-chip { border-radius: 19px; }
 .tp-notice { color: var(--text-muted); font-size: 13px; line-height: 1.6; margin: 16px 0; }
+/* A partial-schedule notice with its Retry. Muted text on --surface-2 is 6.9:1,
+   the retry's --info-bright is 8.7:1 and its --info border 5.1:1. */
+.tp-notice-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 16px 0; padding: 8px 8px 8px 14px; background: var(--surface-2); border: 1px solid var(--hairline); border-left: 3px solid var(--info); border-radius: var(--radius-md); }
+.tp-notice-bar p { flex: 1 1 220px; margin: 0; color: var(--text-muted); font-size: 13px; line-height: 1.6; }
+.tp-retry { flex: none; min-height: 44px; min-width: 44px; padding: 0 18px; border: 1px solid var(--info); border-radius: var(--radius-sm); background: none; color: var(--info-bright); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; transition: background-color 0.15s var(--ease-out), color 0.15s var(--ease-out); }
+.tp-retry:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
+.tp-retry:disabled { cursor: progress; opacity: 0.6; }
+@media (prefers-reduced-motion: reduce) {
+  .tp-retry { transition: none; }
+}
+/* The newest result: a ring of the competition accent beyond the chip's border. */
+.tp-form-button--latest { border-color: var(--accent-bright); box-shadow: 0 0 0 2px var(--accent-bright); }
 .tp-comparison { margin: 24px 0; }
 .tp-comparison table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 14px; font-size: 13px; }
 .tp-comparison caption { caption-side: bottom; text-align: left; color: var(--text-muted); font-size: 12px; padding-top: 10px; }
@@ -4355,7 +4367,7 @@ div.mc-match, div.mw-row { cursor: default; }
 .tm-next-mark { display: block; color: var(--accent-bright); font-size: 11px; font-weight: 700; margin-bottom: 2px; }
 .tp-definitions { color: var(--text-muted); font-size: 12px; line-height: 1.7; margin: 20px 0 0; max-width: 78ch; }
 .follow-team-button:focus-visible, .your-teams a:focus-visible, .your-teams-remove:focus-visible,
-.tp-form-button:focus-visible, .tp-compare summary:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 3px; }
+.tp-form-button:focus-visible, .tp-retry:focus-visible, .tp-compare summary:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 3px; }
 
 /* Standings form. The name and badges share a line while they fit and wrap
    without a media query when they don't, so no table gains a column. */

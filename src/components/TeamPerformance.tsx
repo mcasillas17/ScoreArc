@@ -54,13 +54,15 @@ export default function TeamPerformance({ matches, teamId, scope, next, teamStyl
   const opponent = next && (next.home.id === teamId ? next.away : next.home);
 
   return <section className="tm-section tp" id="performance" aria-labelledby="performance-title">
-    <h2 className="section-label" id="performance-title">{t('team.formAndNextMatch')}</h2>
+    <h2 className="section-label" id="performance-title">{t(next ? 'team.formAndNextMatch' : 'team.recentForm')}</h2>
     {!available ? <p className="tp-notice" role="status">{t('performance.unavailable')}</p>
       : recent.sample === 0 ? <p className="tp-notice">{t('performance.noEligible')}</p>
       : <>
         <FormChips buttonClassName="tp-form-button" label={t('performance.form', recent.wins, recent.draws, recent.losses)}
           onOpen={(match) => void details.openDetails(match)}
-          items={recent.matches.map(({ match, result }) => ({ match, result,
+          items={recent.matches.map(({ match, result }, index) => ({ match, result,
+            // Newest first: the leading chip is the latest result.
+            className: index === 0 ? 'tp-form-button--latest' : undefined,
             label: t('performance.openMatch', resultLabel(t, result), match.home.name, match.away.name, `${match.homeScore}–${match.awayScore}`) }))}
           trailing={next && <button type="button" className="tm-chip tp-form-button tp-next-chip" aria-label={nextLabel!}
             onClick={() => void details.openDetails(next)}>{opponent!.abbr}</button>} />

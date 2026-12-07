@@ -174,6 +174,41 @@ describe('Spanish team and news surfaces', () => {
     expect(html).not.toContain('<script>');
   });
 
+  it('shows the competition display name instead of the raw provider name when given one', () => {
+    const named = renderSpanish(
+      <TeamHeader profile={profile} teamStyle="crest" locale="es" competitionName="Liga MX" />,
+    );
+    expect(named).toContain('1.º en Liga MX');
+    expect(named).not.toContain('Mexican Liga BBVA MX');
+
+    const unnamed = renderSpanish(<TeamHeader profile={profile} teamStyle="crest" locale="es" />);
+    expect(unnamed).toContain('1.º en Mexican Liga BBVA MX');
+
+    const fallback = renderSpanish(
+      <TeamHeader
+        profile={{ ...profile, standing: null, standingSummary: 'Leaders <b>of</b> Mexican Liga BBVA MX' } as unknown as TeamProfile}
+        teamStyle="crest" locale="es" competitionName="Liga MX"
+      />,
+    );
+    expect(fallback).toContain('Leaders &lt;b&gt;of&lt;/b&gt; Mexican Liga BBVA MX');
+  });
+
+  it.each([
+    ['es', '3G · 1E · 0P'],
+    ['en', '3W · 1D · 0L'],
+  ] as const)('labels a numeric W-D-L record in %s and leaves other record text alone', (locale, expected) => {
+    const labelled = renderToStaticMarkup(<TeamHeader profile={profile} teamStyle="crest" locale={locale} />);
+    expect(labelled).toContain(`<strong>${expected}</strong>`);
+    expect(labelled).not.toContain('3-1-0');
+
+    for (const summary of ['3-1', '3-1-0-2', 'W3 D1']) {
+      const passthrough = renderToStaticMarkup(
+        <TeamHeader profile={{ ...profile, record: { ...profile.record, summary } } as unknown as TeamProfile} teamStyle="crest" locale={locale} />,
+      );
+      expect(passthrough).toContain(`<strong>${summary}</strong>`);
+    }
+  });
+
   it('renders a localized header from a narrow view model without client context', () => {
     const headerProfile = {
       team: profile.team,

@@ -3,6 +3,7 @@ import type { Messages } from './en';
 export const es = {
   'common.loading': 'Cargando…',
   'common.close': 'Cerrar',
+  'common.retry': 'Reintentar',
   'common.unavailable': 'No disponible',
   'common.scoreArcHome': 'Inicio de ScoreArc',
   'status.errorTitle': 'Algo salió mal',
@@ -83,6 +84,7 @@ export const es = {
   'performance.scheduleUnavailable': 'Parte del calendario no está disponible. Se muestran los partidos que se pudieron verificar.',
   'performance.upcomingUnavailable': 'Los próximos partidos no están disponibles.',
   'performance.loading': 'Cargando el rendimiento del equipo…',
+  'team.recentForm': 'Forma reciente',
   'team.formAndNextMatch': 'Forma y próximo partido',
   'team.formWinAbbreviation': 'G',
   'team.formDrawAbbreviation': 'E',
@@ -94,6 +96,7 @@ export const es = {
   'team.matchesAndResults': 'Partidos y resultados',
   'team.noMatchesListed': 'Sin partidos.',
   'team.record': 'Récord',
+  'team.recordWdl': (w: string, d: string, l: string) => `${w}G · ${d}E · ${l}P`,
   'team.pointsAbbreviation': 'pts',
   'team.standingIn': (rank: number, competition: string) => `${rank}.º en ${competition}`,
   'squad.player': 'Jugador',

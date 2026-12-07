@@ -15,6 +15,7 @@ function ordinal(rank: number): string {
 export const en = {
   'common.loading': 'Loading…',
   'common.close': 'Close',
+  'common.retry': 'Retry',
   'common.unavailable': 'Unavailable',
   'common.scoreArcHome': 'ScoreArc home',
   'status.errorTitle': 'Something went wrong',
@@ -95,6 +96,7 @@ export const en = {
   'performance.scheduleUnavailable': 'Some schedule data is unavailable. Showing the matches that could be verified.',
   'performance.upcomingUnavailable': 'Upcoming matches are unavailable.',
   'performance.loading': 'Loading team performance…',
+  'team.recentForm': 'Recent form',
   'team.formAndNextMatch': 'Form and next match',
   'team.formWinAbbreviation': 'W',
   'team.formDrawAbbreviation': 'D',
@@ -106,6 +108,7 @@ export const en = {
   'team.matchesAndResults': 'Matches and results',
   'team.noMatchesListed': 'No matches listed.',
   'team.record': 'Record',
+  'team.recordWdl': (w: string, d: string, l: string) => `${w}W · ${d}D · ${l}L`,
   'team.pointsAbbreviation': 'pts',
   'team.standingIn': (rank: number, competition: string) => `${ordinal(rank)} in ${competition}`,
   'squad.player': 'Player',

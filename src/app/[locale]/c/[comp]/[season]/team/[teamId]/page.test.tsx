@@ -101,3 +101,37 @@ describe('Spanish team page', () => {
     expect(html).not.toContain('AME v ATL');
   });
 });
+
+describe('Team page header and schedule notice', () => {
+  async function render(locale: 'en' | 'es', team: TeamProfile) {
+    vi.spyOn(dataStore, 'getTeam').mockResolvedValue(team);
+    const node = await TeamPage({ params: { locale, comp: 'liga-mx', season: '2026-apertura', teamId: 'mex-america' } });
+    return renderToStaticMarkup(<I18nProvider locale={locale}>{node}</I18nProvider>);
+  }
+
+  it('names the competition by its display name and labels the record', async () => {
+    const html = await render('en', {
+      ...profile,
+      record: { summary: '9-6-2', gamesPlayed: 17, points: 33, goalDifference: 12 },
+      standing: { rank: 1, competition: 'Mexican Liga BBVA MX' },
+      standingSummary: '1st in Mexican Liga BBVA MX',
+    });
+    expect(html).toContain('1st in Liga MX');
+    expect(html).not.toContain('Mexican Liga BBVA MX');
+    expect(html).toContain('<strong>9W · 6D · 2L</strong>');
+  });
+
+  it.each([
+    ['en', 'Retry', 'Some schedule data is unavailable'],
+    ['es', 'Reintentar', 'Parte del calendario no está disponible'],
+  ] as const)('offers a retry beside the partial-schedule notice in %s', async (locale, retry, notice) => {
+    const html = await render(locale, { ...profile, scheduleAvailability: { results: 'available', upcoming: 'unavailable' } });
+    expect(html).toContain(notice);
+    expect(html).toMatch(new RegExp(`<button type="button" class="tp-retry"[^>]*>${retry}</button>`));
+  });
+
+  it('shows no retry when the schedule is complete', async () => {
+    const html = await render('en', { ...profile, scheduleAvailability: { results: 'available', upcoming: 'available' } });
+    expect(html).not.toContain('tp-retry');
+  });
+});

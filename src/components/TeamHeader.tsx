@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react';
 import type { TeamProfile } from '@/server/data/types';
 import type { TeamStyle } from '@/server/data/competitions';
 import type { Locale } from '@/i18n/config';
-import { getTranslator } from '@/i18n/translate';
+import { getTranslator, type Translator } from '@/i18n/translate';
 import TeamBadge from './TeamBadge';
 import FollowTeamButton from './FollowTeamButton';
 import type { TeamFollow } from '@/lib/teamFollows';
@@ -61,17 +61,29 @@ function usableAccent(color: string | null, altColor: string | null): string | n
   return null;
 }
 
+const WDL_RECORD = /^(\d+)-(\d+)-(\d+)$/;
+
+/** ESPN's "9-6-2" is wins-draws-losses but says so nowhere; label it. Any other
+ *  provider text passes through untouched. */
+function recordText(summary: string, t: Translator): string {
+  const match = WDL_RECORD.exec(summary);
+  return match ? t('team.recordWdl', match[1], match[2], match[3]) : summary;
+}
+
 export default function TeamHeader(
   {
     profile,
     teamStyle,
     locale,
     follow,
+    competitionName,
   }: {
     profile: TeamHeaderProfile;
     teamStyle: TeamStyle;
     locale: Locale;
     follow?: TeamFollow;
+    /** The competition's own display name; ESPN's raw one ("Mexican Liga BBVA MX") is the fallback. */
+    competitionName?: string;
   },
 ) {
   const t = getTranslator(locale);
@@ -100,7 +112,7 @@ export default function TeamHeader(
               <span className="tm-record-label">
                 {t('team.record')}
               </span>
-              <strong>{profile.record.summary}</strong>
+              <strong>{recordText(profile.record.summary, t)}</strong>
               {profile.record.points !== null && (
                 <span className="tm-pts">
                   {profile.record.points}{' '}
@@ -112,7 +124,7 @@ export default function TeamHeader(
           {profile.standingSummary && (
             <span className="tm-standing">
               {profile.standing
-                ? t('team.standingIn', profile.standing.rank, profile.standing.competition)
+                ? t('team.standingIn', profile.standing.rank, competitionName ?? profile.standing.competition)
                 : profile.standingSummary}
             </span>
           )}

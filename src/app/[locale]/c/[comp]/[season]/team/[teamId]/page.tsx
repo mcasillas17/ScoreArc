@@ -13,6 +13,7 @@ import { competitionPlayerIndex } from '@/server/data/playerIndex';
 import TeamPerformance from '@/components/TeamPerformance';
 import TeamSchedule from '@/components/TeamSchedule';
 import TeamHeader from '@/components/TeamHeader';
+import ScheduleUnavailableNotice from '@/components/ScheduleUnavailableNotice';
 import SquadTable from '@/components/SquadTable';
 import Link from 'next/link';
 import SiteFooter from '@/components/SiteFooter';
@@ -116,6 +117,7 @@ export default async function TeamPage({ params }: Params) {
         }}
         teamStyle={rc.competition.teamStyle}
         follow={{ teamId: resolvedParams.teamId, competitionId: rc.competition.id, name: profile.team.name }}
+        competitionName={rc.competition.name}
         locale={locale}
       />
 
@@ -129,7 +131,7 @@ export default async function TeamPage({ params }: Params) {
           {t('team.matchesAndResults')}
         </h2>
         {(profile.scheduleAvailability?.results === 'unavailable' || profile.scheduleAvailability?.upcoming === 'unavailable') &&
-          <p className="tp-notice">{t('performance.scheduleUnavailable')}</p>}
+          <ScheduleUnavailableNotice />}
         {profile.schedule.length === 0 ? (
           <p className="tm-none">
             {t('team.noMatchesListed')}
