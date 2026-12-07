@@ -4516,10 +4516,48 @@ div.mc-match, div.mw-row { cursor: default; }
 .tsp-comp-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .tsp-card-name { font-size: 14px; font-weight: 600; line-height: 1.25; }
 .tsp-comp-season { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.tsp-grid.ts-search-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }
-.ts-result { display: flex; align-items: center; border-radius: 10px; background: var(--surface-2); }
-.ts-result .tsp-card { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.ts-result .follow-team-button { margin-right: 6px; padding: 4px 10px; font-size: 12px; }
+/* /teams: every card is a team link plus a one-tap follow. The 250px minimum
+   gives one column at 360px, two at 760px and three at 1440px, so a long club
+   name wraps to at most two lines beside the follow pill. */
+.tsp-grid.ts-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }
+.ts-result {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 8px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  transition: border-color 0.16s var(--ease-out), background-color 0.16s var(--ease-out);
+}
+.ts-result:hover { border-color: color-mix(in srgb, var(--accent) 52%, var(--border)); background: var(--surface-3); }
+/* The li is the card; the link inside only carries the name, so it drops the
+   border and hover fill .tsp-card draws on its own. */
+.ts-result .tsp-card,
+.ts-result .tsp-card:hover {
+  flex: 1;
+  align-self: stretch;
+  height: auto;
+  min-width: 0;
+  border-color: transparent;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+.ts-result .follow-team-button.ts-follow-compact {
+  flex: none;
+  min-width: 44px;
+  padding: 0 12px;
+  border-color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  transition: border-color 0.16s var(--ease-out), background-color 0.16s var(--ease-out), color 0.16s var(--ease-out);
+}
+.ts-result .follow-team-button.ts-follow-compact:hover { border-color: var(--accent-bright); }
+.ts-result .follow-team-button.ts-follow-compact[aria-pressed="true"] {
+  border-color: var(--accent-bright);
+  background: var(--accent-soft);
+}
 .tsp-all { margin-top: 22px; font-size: 13px; }
 .tsp-all a { color: var(--accent-bright); text-decoration: none; }
 .tsp-head--row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
@@ -4666,7 +4704,7 @@ div.mc-match, div.mw-row { cursor: default; }
   .ts-arc-name { position: static; translate: none; max-width: none; margin: 6px 14px 0; text-align: left; font-size: 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ts-roundel { transition: none; }
+  .ts-roundel, .ts-result, .ts-result .follow-team-button.ts-follow-compact { transition: none; }
 }
 .ts-group { margin-top: 22px; }
 .ts-group-title {
@@ -5287,7 +5325,8 @@ div.mc-match, div.mw-row { cursor: default; }
   .mc-match,
   .md-card,
   .ll-card,
-  .tsp-card {
+  .tsp-card,
+  .ts-result {
     border-color: CanvasText;
   }
 }

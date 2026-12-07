@@ -57,8 +57,11 @@ export default function TeamSearch({
   const initialQuery = (Array.isArray(params.q) ? params.q[0] : params.q) ?? '';
   const [query, setQuery] = useState(initialQuery);
   const [compId, setCompId] = useState<string | null>(null);
+  // Hover/focus preview of a roundel's name: undefined is no preview, null is
+  // the "all competitions" roundel.
+  const [previewId, setPreviewId] = useState<string | null | undefined>(undefined);
   const { teams: follows, notice } = useTeamFollows();
-  const searching = Boolean(query.trim());
+  const followedIds = useMemo(() => new Set(follows.map((entry) => entry.teamId)), [follows]);
 
   useEffect(() => {
     // Back can restore a cached page whose server props predate the last keystroke.
@@ -126,17 +129,28 @@ export default function TeamSearch({
 
   const selected = competitions.find((c) => c.id === compId) ?? null;
   if (compId !== null && !selected) setCompId(null);
+  const previewed = previewId === undefined ? selected : (competitions.find((c) => c.id === previewId) ?? null);
   const shown = new Set(groups.flatMap((g) => g.tiles.map((tile) => tile.team.id))).size;
   const total = compId
     ? teams.filter((tm) => tm.memberships.some((m) => m.competitionId === compId)).length
     : teams.length;
   const letters = new Set<string>();
 
+  function preview(id: string | null) {
+    return {
+      onMouseEnter: () => setPreviewId(id),
+      onMouseLeave: () => setPreviewId(undefined),
+      onFocus: () => setPreviewId(id),
+      onBlur: () => setPreviewId(undefined),
+    };
+  }
+
   return (
     <div className="ts">
       <ViewLinks locale={locale} path="/teams" view={view} params={{ ...params, q: query || undefined }} />
       {/* The same roundels as the nav dial, on an arc: the selected one is
-          ringed in its competition's colour and named in the hollow below. */}
+          ringed in its competition's colour and named in the hollow below,
+          where hovering or focusing any roundel previews its name. */}
       <div className="ts-arc" style={{ '--n': competitions.length + 1 } as CSSProperties}>
         <svg className="ts-arc-rim" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           <path d="M0,100 Q50,-100 100,100" vectorEffect="non-scaling-stroke" />
@@ -148,7 +162,11 @@ export default function TeamSearch({
             style={{ '--i': 0 } as CSSProperties}
             aria-pressed={compId === null}
             aria-label={t('teams.everyCompetition')}
-            onClick={() => setCompId(null)}
+            {...preview(null)}
+            onClick={() => {
+              setCompId(null);
+              setPreviewId(undefined);
+            }}
           >
             <span className="ts-roundel-all">{t('teams.allFilter')}</span>
           </button>
@@ -160,9 +178,10 @@ export default function TeamSearch({
               style={{ '--i': i + 1, '--chip-accent': c.accent } as CSSProperties}
               aria-pressed={compId === c.id}
               aria-label={c.name}
-              title={c.name}
+              {...preview(c.id)}
               onClick={(event) => {
                 setCompId(compId === c.id ? null : c.id);
+                setPreviewId(undefined);
                 // On a phone the row scrolls; keep the pick in view.
                 event.currentTarget.scrollIntoView?.({ inline: 'center', block: 'nearest', behavior: 'smooth' });
               }}
@@ -171,8 +190,8 @@ export default function TeamSearch({
             </button>
           ))}
         </div>
-        <p className="ts-arc-name" style={selected ? ({ '--chip-accent': selected.accent } as CSSProperties) : undefined}>
-          {selected ? selected.name : t('teams.everyCompetition')}
+        <p className="ts-arc-name" style={previewed ? ({ '--chip-accent': previewed.accent } as CSSProperties) : undefined}>
+          {previewed ? previewed.name : t('teams.everyCompetition')}
         </p>
       </div>
 
@@ -210,7 +229,7 @@ export default function TeamSearch({
       <p className="ts-count" id="ts-count" aria-live="polite">
         {shown === total ? t('teams.count', total) : t('teams.filteredCount', shown, total)}
       </p>
-      {searching && <TeamFollowsNotice notice={notice} />}
+      <TeamFollowsNotice notice={notice} />
 
       {groups.length === 0 ? (
         <p className="ts-empty">
@@ -225,14 +244,14 @@ export default function TeamSearch({
                 {c.name}
               </h2>
             )}
-            <ul className={searching ? 'tsp-grid ts-search-grid' : 'tsp-grid'}>
+            <ul className="tsp-grid ts-grid">
               {tiles.map(({ team, pathname }) => {
                 const initial = fold(team.name).charAt(0).toUpperCase();
                 const letter = initial && !letters.has(initial) ? initial : undefined;
                 letters.add(initial);
                 const label = shared.has(team.name) ? `${team.name}, ${c.name}` : team.name;
                 return (
-                  <li key={team.id} className={searching ? 'ts-result' : undefined}>
+                  <li key={team.id} className="ts-result">
                     <Link
                       id={letter && `ts-${letter}`}
                       data-team-letter={letter}
@@ -244,13 +263,12 @@ export default function TeamSearch({
                       <TeamBadge team={team} size={34} style={c.teamStyle} />
                       <span className="tsp-card-name">{team.name}</span>
                     </Link>
-                    {searching && (
-                      <FollowTeamToggle
-                        team={{ teamId: team.id, name: team.name, competitionId: c.id }}
-                        label={label}
-                        following={follows.some(entry => entry.teamId === team.id)}
-                      />
-                    )}
+                    <FollowTeamToggle
+                      className="ts-follow-compact"
+                      team={{ teamId: team.id, name: team.name, competitionId: c.id }}
+                      label={label}
+                      following={followedIds.has(team.id)}
+                    />
                   </li>
                 );
               })}
