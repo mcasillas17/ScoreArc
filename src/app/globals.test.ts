@@ -116,3 +116,49 @@ describe('responsive competition main layout', () => {
     expect(selectorProperty('.sn-sections', 'display', 360)).toBe('none');
   });
 });
+
+describe('radial bracket round labels', () => {
+  // The label's font-size is in SVG user units, so it renders at
+  // size x frameWidth / 1140 px. The SVG is as wide as its frame: 820px at most,
+  // down to 520px on a 1280x720 laptop.
+  function labelFontSize(frameWidth: number): number {
+    let size = 0;
+    stylesheet.walkRules('.bracket-round-label', (rule) => {
+      const parent = rule.parent as unknown as { name?: string; params?: string };
+      const minWidth = parent?.name === 'container'
+        ? Number(parent.params?.match(/^bracket-frame \(min-width:\s*(\d+)px\)$/)?.[1])
+        : 0;
+      if (Number.isNaN(minWidth) || frameWidth < minWidth) return;
+      const declaration = rule.nodes.find((n) => n.type === 'decl' && n.prop === 'font-size');
+      if (declaration?.type === 'decl') size = parseFloat(declaration.value);
+    });
+    return size;
+  }
+
+  it('renders at 12px or more across the desktop frame widths', () => {
+    for (let frameWidth = 520; frameWidth <= 820; frameWidth += 10) {
+      expect(labelFontSize(frameWidth) * frameWidth / 1140).toBeGreaterThanOrEqual(12);
+    }
+  });
+});
+
+describe('bracket disc reduced motion', () => {
+  it('stops every disc transition, including the focus preview ones', () => {
+    const animated = new Set<string>();
+    const stopped = new Set<string>();
+    stylesheet.walkRules((rule) => {
+      const transition = rule.nodes.find((n) => n.type === 'decl' && n.prop === 'transition');
+      if (transition?.type !== 'decl') return;
+      const inReducedMotion = (rule.parent as unknown as { params?: string })?.params
+        === '(prefers-reduced-motion: reduce)';
+      for (const selector of rule.selectors) {
+        const disc = selector.trim().match(/^\.(bracket-disc--[a-z]+)$/)?.[1];
+        if (!disc) continue;
+        if (!inReducedMotion) animated.add(disc);
+        else if (transition.value === 'none') stopped.add(disc);
+      }
+    });
+    // Focused roundels inherit the clickable disc's filter transition.
+    expect([...animated, 'bracket-disc--focused'].filter((d) => !stopped.has(d))).toEqual([]);
+  });
+});

@@ -63,7 +63,7 @@ const CREST_R = 25;
 // marker just inside them; the innermost never comes closer to the hub than the
 // trophy's top edge (64) plus the marker's half-height and a gap.
 const ROUND_LABEL_ROOM = 20;
-const ROUND_LABEL_GAP = 12;
+const ROUND_LABEL_GAP = 17;
 const HUB_CLEARANCE = 78;
 
 function roundLabelRadius(cfg: RingGeom, nodeCount: number): number {

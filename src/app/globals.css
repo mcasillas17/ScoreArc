@@ -784,6 +784,7 @@ a.sn-item:hover { color: var(--text); }
 
 .radial-bracket-wrap {
   position: relative;
+  container: bracket-frame / inline-size;
   width: 100%;
   max-width: min(820px, calc(100dvh - 200px));
   margin: 0 auto;
@@ -837,15 +838,25 @@ a.sn-item:hover { color: var(--text); }
    legible over connector lines and the centre glow without a box behind it. */
 .bracket-round-label {
   fill: var(--text-muted);
-  font-size: 16px;
+  font-size: 27px;
   font-weight: 650;
   letter-spacing: 0.04em;
   paint-order: stroke;
   stroke: var(--bg);
-  stroke-width: 4px;
+  stroke-width: 0.2em;
   stroke-linejoin: round;
   pointer-events: none;
   user-select: none;
+}
+/* The font-size is in SVG user units, so it shrinks with the frame (viewBox
+   1140 wide). Stepping it down as the frame widens holds the rendered size at
+   12px or more (size x frame width / 1140) from 520px up to the 820px maximum:
+   27 -> 12.3px at 520, 23 -> 12.1px at 600, 20 -> 12.3px at 700. */
+@container bracket-frame (min-width: 600px) {
+  .bracket-round-label { font-size: 23px; }
+}
+@container bracket-frame (min-width: 700px) {
+  .bracket-round-label { font-size: 20px; }
 }
 
 /* Optional round-by-round replay, below the bracket. Never shown in predict
@@ -1132,6 +1143,9 @@ a.sn-item:hover { color: var(--text); }
   transition: opacity 0.15s ease, filter 0.4s ease;
 }
 @media (prefers-reduced-motion: reduce) {
+  .bracket-disc--clickable,
+  .bracket-disc--eliminated,
+  .bracket-disc--focused,
   .bracket-disc--dimmed { transition: none; }
 }
 
