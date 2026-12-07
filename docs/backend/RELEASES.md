@@ -49,23 +49,46 @@ for timestamps, bounded live evidence and the still-open governance/acceptance.
 `CI` runs on pull requests, pushes to `main` and manual dispatches. Pushing
 another commit to an open PR cancels its older CI run. For a branch without
 an open PR, use a manual dispatch to run the suite on demand. The stable
-`test` job is the single gate over two jobs that run in parallel: `frontend`
-(registry exports, frontend tests/typecheck/lint/build) and `backend` (database
-migration apply/rollback, backend race tests and vet). `test` runs with
-`if: always()` and fails unless both succeeded, so a failed half can never leave
-the required check skipped. None of the three is conditionally skipped by a
-dispatch ref. A feature-branch dispatch can run tests,
-but cannot release or access production environments.
+`test` job is the single required check and runs all affected validation in one
+runner (frontend registry exports, Vitest, typecheck, ESLint, Next.js build;
+backend Postgres migration apply/rollback, Go race tests and vet), with no
+job-level `if:` or `needs:` so it can never be skipped.
+
+To avoid redundant CI minutes without weakening release verification,
+`scripts/ci-plan.mjs` plans each run fail-closed:
+
+- **Pull requests** diff `HEAD^1..HEAD` against the audited cross-boundary
+  dependency map so docs-only PRs skip both suites, UI-only PRs skip
+  Go+Postgres, and Go-only PRs skip Next.js. Cross-boundary files (including
+  `src/server/data/**`, `backend/config/**`, `backend/reader/openapi.yaml`,
+  Dockerfiles, `fly.toml`, `package*.json`, and `ci.yml`) run both suites.
+- **Pushes to `main`** reuse a same-repository merged PR's recent (`<=24h`)
+  green `test` run only when the cryptographic Git tree SHA matches
+  `HEAD^{tree}`, `HEAD^1` matches `pr.base.sha` with `behind_by == 0`, no
+  control-plane file (`ci.yml`, `scripts/ci-plan.mjs`, `scripts/production-*`)
+  changed, and the PR run's `test` job proves `success` for every required step
+  of every affected or deploying target. Any mismatch, fork PR, recovery catch-up
+  for an unverified half, or API error falls back to running the required suite
+  fresh on `main`.
+- **Manual `workflow_dispatch`** always runs full `frontend` and `backend`
+  validation fresh. A feature-branch dispatch can run tests, but cannot release
+  or access production environments.
 
 Production requires `needs: test` and actual success in the **same main run**.
-The `production` matrix in `ci.yml` runs ordinary jobs, each directly bound to
-`production-${{ matrix.service }}`. There is no reusable release workflow.
-Every job checks out `github.sha`, not latest main, and resolves only its selected
-service's credential. Secrets stay in their existing protected environments.
-Scripts additionally verify repository, event (`push` or `workflow_dispatch`),
-branch, workflow path, run ID, attempt, SHA, and the successful completed `test`
-job. Failed, skipped, neutral, cancelled, timed-out, missing and wrong-attempt
-test results never qualify. No PR artifacts or caches are promoted.
+`test` pre-selects only the services that need deployment (strictly fail-open:
+any service whose ledger is not a verified `success` ancestor with unchanged
+paths — including bootstrap, `inactive`, `in_progress`, unresolved, or API
+errors — is included so the locked `production` job runs its authoritative
+`prepare` check). When no service needs deployment, `production` skips without
+spinning up runners. Each launched `production` matrix job is an ordinary job
+directly bound to `production-${{ matrix.service }}` (no reusable release
+workflow). Every job checks out `github.sha`, not latest main, and resolves
+only its selected service's credential. Secrets stay in their existing protected
+environments. Scripts additionally verify repository, event (`push` or
+`workflow_dispatch`), branch, workflow path, run ID, attempt, SHA, and the
+successful completed `test` job. Failed, skipped, neutral, cancelled, timed-out,
+missing and wrong-attempt test results never qualify. No PR artifacts or caches
+are promoted.
 
 GitHub's deployment API `required_contexts` field is deliberately empty because
 it checks legacy commit statuses, not the Actions job. This is not an optional

@@ -53,6 +53,18 @@ the canonical domain. A queued request or uncertain timeout cannot advance the
 ledger. This changes the mechanism, not the exact-main-CI invariant or production
 authorization boundary.
 
+**2026-12-07 CI minute-reduction amendment:** consolidate `frontend`, `backend`,
+and the gate into the single required `test` job, pre-filter the `production`
+matrix fail-open from `test` outputs so unchanged services do not spin up no-op
+runners, and allow `push` to `main` to reuse a same-repository merged PR's recent
+green `test` run only when `HEAD^{tree}` matches the PR head commit's tree SHA
+bit-for-bit, `HEAD^1` matches `pr.base.sha` with `behind_by == 0`, no
+control-plane file (`ci.yml`, `scripts/ci-plan.mjs`, `scripts/production-*`)
+changed, and the PR job's steps explicitly prove `success` for every affected or
+deploying service. `workflow_dispatch` always runs full CI fresh, and every
+launched `production` job retains its exact locked `prepare` → `begin` →
+`precheck` → publish → `finish` boundary unchanged.
+
 ## Supported operations and trust boundary
 
 Manual delivery dispatches full CI on main. Rollback is a revert PR followed by
