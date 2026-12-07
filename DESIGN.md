@@ -55,50 +55,50 @@ ScoreArc uses a disciplined dark pitch-green neutral foundation paired with stri
 ```yaml
 typography:
   display-page:
-    fontFamily: Instrument Sans
+    fontFamily: Schibsted Grotesk
     fontSize: 32px
-    fontWeight: 700
+    fontWeight: 800
     lineHeight: 1.15
     letterSpacing: -0.03em
   headline-section:
-    fontFamily: Instrument Sans
+    fontFamily: Schibsted Grotesk
     fontSize: 22px
     fontWeight: 700
     lineHeight: 1.25
     letterSpacing: -0.02em
   score-lead:
-    fontFamily: Instrument Sans
+    fontFamily: Schibsted Grotesk
     fontSize: 28px
-    fontWeight: 700
+    fontWeight: 800
     lineHeight: 1.05
     letterSpacing: -0.02em
   body-md:
-    fontFamily: Instrument Sans
+    fontFamily: Schibsted Grotesk
     fontSize: 15px
     fontWeight: 400
     lineHeight: 1.5
   body-sm:
-    fontFamily: Instrument Sans
+    fontFamily: Schibsted Grotesk
     fontSize: 14px
     fontWeight: 500
     lineHeight: 1.45
   label-ui:
-    fontFamily: Instrument Sans
+    fontFamily: Schibsted Grotesk
     fontSize: 12px
     fontWeight: 600
     lineHeight: 1.35
     letterSpacing: 0.02em
   label-micro:
-    fontFamily: Instrument Sans
+    fontFamily: Schibsted Grotesk
     fontSize: 12px
     fontWeight: 700
     lineHeight: 1.3
     letterSpacing: 0.08em
 ```
 
-ScoreArc sets the entire interface in self-hosted **Instrument Sans** (variable WOFF2 `latin` + `latin-ext` subsets in `src/app/fonts/`, declared with `@font-face` in `src/app/globals.css` and served from `'self'` under the strict `font-src 'self' data:` CSP, with a system sans fallback). Instrument Sans spans weights `400–700`; heavier requests render at `700`. No third monospace font is needed for scores or tables:
+ScoreArc sets the entire interface in self-hosted **Schibsted Grotesk** (variable WOFF2 `latin` + `latin-ext` subsets in `src/app/fonts/`, declared with `@font-face` in `src/app/globals.css` and served from `'self'` under the strict `font-src 'self' data:` CSP, with a system sans fallback). Schibsted Grotesk spans weights `400–900`, so the `800` display and score tokens render at true weight. No third monospace font is needed for scores or tables:
 
-- **Tabular Numerals Everywhere**: Every score, live clock, rank, goal difference, points column, year timeline node, and box-score stat uses `font-variant-numeric: tabular-nums` so numbers align vertically and never jitter during live polling.
+- **Tabular Numerals Everywhere**: Every score, live clock, rank, goal difference, points column, year timeline node, and box-score stat uses `font-variant-numeric: tabular-nums` so numbers align vertically and never jitter during live polling. The bundled `latin` font file limits its `tnum` feature to digits `0–9` (upstream also widens `. , : ; % #`), so `9:00 a.m.` and `55%` keep natural punctuation spacing.
 - **Legibility Floor**: No functional UI label, table header, link, timestamp, or badge drops below `12px` (`0.75rem`) on desktop (`11px` absolute minimum only inside the dense 5-tab mobile bottom bar).
 - **Tight Display, Calm Sentence Case**: Primary page titles (`{typography.display-page}`) use tight `-0.03em` tracking and `text-wrap: balance`. Navigation tabs, match cards, and column labels favor clean sentence case or restrained `0.06em–0.1em` tracking rather than shouting `9.5px` all-caps micro-labels.
 
@@ -289,7 +289,7 @@ components:
 ## Do's and Don'ts
 
 - **Do** keep all color tokens centralized in `src/app/globals.css` `:root` and reserve `--gold` strictly for prizes, trophies, and qualification arcs.
-- **Do** set every numeric score, rank, clock, and table column in `tabular-nums` Instrument Sans at `>= 12px` readable contrast (`>= 4.5:1`).
+- **Do** set every numeric score, rank, clock, and table column in `tabular-nums` Schibsted Grotesk at `>= 12px` readable contrast (`>= 4.5:1`).
 - **Do** use `overflow-x: clip` (never `overflow-x: hidden`) on `html, body` and card containers holding sticky dials.
 - **Do** gate custom club accent colors on true WCAG 2.1 contrast (`>= 4.5:1`) before applying them to text.
 - **Don't** dim functional text or table rows with `opacity: 0.5` — use `{colors.on-surface-variant}` so every row stays WCAG AA compliant.
