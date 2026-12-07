@@ -783,6 +783,7 @@ a.sn-item:hover { color: var(--text); }
 }
 
 .radial-bracket-wrap {
+  position: relative;
   width: 100%;
   max-width: min(820px, calc(100dvh - 200px));
   margin: 0 auto;
@@ -790,6 +791,61 @@ a.sn-item:hover { color: var(--text); }
   display: flex;
   flex-direction: column;
   align-items: center;
+}
+
+/* One-line cue under the live bracket that its teams and dots are tappable. */
+.radial-bracket-wrap .bracket-hint {
+  margin: 6px 0 0;
+  font-size: 13px;
+  text-align: center;
+}
+
+/* Names the team whose route is lit: floats over the top of the bracket frame
+   so it never moves the layout, and never takes the pointer from the discs. */
+.bracket-team-pill {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 6;
+  max-width: calc(100% - 16px);
+  transform: translateX(-50%);
+  padding: 6px 16px;
+  border: 1px solid var(--accent);
+  border-radius: 100px;
+  background: rgba(11, 11, 13, 0.94);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  animation: bracket-pill-in 0.14s ease-out both;
+}
+@keyframes bracket-pill-in {
+  from { opacity: 0; transform: translate(-50%, -4px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bracket-team-pill { animation: none; }
+}
+
+/* Quiet round abbreviation on each ring's vertical axis. A dark halo keeps it
+   legible over connector lines and the centre glow without a box behind it. */
+.bracket-round-label {
+  fill: var(--text-muted);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  pointer-events: none;
+  user-select: none;
 }
 
 /* Optional round-by-round replay, below the bracket. Never shown in predict
@@ -1061,6 +1117,22 @@ a.sn-item:hover { color: var(--text); }
 .bracket-slot-dot:focus-visible {
   outline: none;
   filter: brightness(1.2) drop-shadow(0 0 4px #ffe9a8);
+}
+
+/* Team journey preview (hover / focus on an outer roundel): the team lifts and
+   everyone else recedes so its lit route reads on its own. */
+.bracket-disc--focused {
+  filter: brightness(1.25) drop-shadow(0 0 6px rgba(255, 233, 168, 0.95));
+}
+.bracket-disc--focused.bracket-disc--eliminated {
+  filter: grayscale(1) brightness(0.62) drop-shadow(0 0 6px rgba(255, 233, 168, 0.8));
+}
+.bracket-disc--dimmed {
+  opacity: 0.38;
+  transition: opacity 0.15s ease, filter 0.4s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bracket-disc--dimmed { transition: none; }
 }
 
 /* ===== Match Card ===== */

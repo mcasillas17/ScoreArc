@@ -37,6 +37,28 @@ export function roundLabelKey(slug: KnockoutRoundSlug): RoundLabelKey {
   return ROUND_LABEL_KEYS[slug];
 }
 
+export type RoundShortLabelKey =
+  | 'round.shortRoundOf32'
+  | 'round.shortRoundOf16'
+  | 'round.shortQuarterfinals'
+  | 'round.shortSemifinals'
+  | 'round.shortThirdPlace'
+  | 'round.shortFinal';
+
+const ROUND_SHORT_LABEL_KEYS: Record<KnockoutRoundSlug, RoundShortLabelKey> = {
+  'round-of-32': 'round.shortRoundOf32',
+  'round-of-16': 'round.shortRoundOf16',
+  quarterfinals: 'round.shortQuarterfinals',
+  semifinals: 'round.shortSemifinals',
+  '3rd-place-match': 'round.shortThirdPlace',
+  final: 'round.shortFinal',
+};
+
+/** The compact form of a round's name, for marks too small to spell it out. */
+export function roundShortLabelKey(slug: KnockoutRoundSlug): RoundShortLabelKey {
+  return ROUND_SHORT_LABEL_KEYS[slug];
+}
+
 // Tuned radii/disc sizes per ring COUNT (hand-tuned reads better than computed
 // spacing). rx===ry (true circles). Outer is always 400.
 const RADII: Record<number, { rx: number; discR: number }[]> = {
