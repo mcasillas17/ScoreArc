@@ -4,11 +4,12 @@ import { describe, expect, it } from 'vitest';
 
 const stylesheet = postcss.parse(readFileSync('src/app/globals.css', 'utf8'));
 
-function maxWidthMediaApplies(rule: Rule, viewportWidth: number): boolean {
+function maxWidthMediaApplies(rule: Rule, viewportWidth: number, coarsePointer = false): boolean {
   const parent = rule.parent;
   if (!parent || parent.type !== 'atrule') return true;
   const mediaRule = parent as unknown as { name: string; params: string };
   if (mediaRule.name !== 'media') return true;
+  if (mediaRule.params === '(pointer: coarse)') return coarsePointer;
   const maxWidth = mediaRule.params.match(/^\(max-width:\s*(\d+)px\)$/);
   return Boolean(maxWidth && viewportWidth <= Number(maxWidth[1]));
 }
@@ -17,6 +18,7 @@ function cascadeSimpleClassProperty(
   classNames: string[],
   property: string,
   viewportWidth: number,
+  coarsePointer = false,
 ): string | undefined {
   const targetClasses = new Set(classNames);
   let winner: { specificity: number; order: number; value: string } | undefined;
@@ -24,7 +26,7 @@ function cascadeSimpleClassProperty(
 
   stylesheet.walkRules((rule) => {
     order += 1;
-    if (!maxWidthMediaApplies(rule, viewportWidth)) return;
+    if (!maxWidthMediaApplies(rule, viewportWidth, coarsePointer)) return;
 
     for (const selector of rule.selectors) {
       const simpleClasses = selector.trim().match(/^((?:\.[a-z0-9_-]+)+)$/i)?.[1]
@@ -206,5 +208,18 @@ describe('team performance tap targets', () => {
       + 5 * gap;
     expect(row).toBeLessThanOrEqual(PHONE - 40);
     expect(selectorProperty('.tp .tm-form', 'flex-wrap', PHONE)).toBe('wrap');
+  });
+});
+
+describe('touch tap targets', () => {
+  const px = (value: string | undefined) => Number(value?.match(/^(\d+(?:\.\d+)?)px$/)?.[1] ?? 0);
+
+  // A touch tablet is wider than every max-width phone bump, so the coarse-pointer rule alone must do it.
+  it.each([
+    ['leading-scorers competition pill', ['dg-pick']],
+    ['leading-scorers fold-away toggle', ['dg-pick', 'dg-pick-more']],
+    ['bracket replay button', ['bracket-replay-btn']],
+  ] as const)('keeps the %s at least 44px on a coarse pointer at tablet width', (_name, classNames) => {
+    expect(px(cascadeSimpleClassProperty([...classNames], 'min-height', 1024, true))).toBeGreaterThanOrEqual(44);
   });
 });

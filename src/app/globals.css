@@ -5532,6 +5532,8 @@ div.mc-match, div.mw-row { cursor: default; }
 }
 @media (pointer: coarse) {
   .liguilla-bracket .bracket-mode, .liguilla-card input { min-height: 44px; }
+  /* Touch tablets are wider than the 640px phone bump on the replay button. */
+  .dg-pick, .dg-pick-more, .bracket-replay-btn { min-height: 44px; }
 }
 
 @media (forced-colors: active) {

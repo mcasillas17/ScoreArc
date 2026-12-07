@@ -174,23 +174,53 @@ describe('Spanish team and news surfaces', () => {
     expect(html).not.toContain('<script>');
   });
 
-  it('shows the competition display name instead of the raw provider name when given one', () => {
-    const named = renderSpanish(
-      <TeamHeader profile={profile} teamStyle="crest" locale="es" competitionName="Liga MX" />,
-    );
-    expect(named).toContain('1.º en Liga MX');
-    expect(named).not.toContain('Mexican Liga BBVA MX');
+  describe('standing label', () => {
+    const ligaMx = { id: 'liga-mx', name: 'Liga MX' };
+    const worldCup = { id: 'world-cup', name: "Men's World Cup" };
+    const mls = { id: 'mls', name: 'MLS' };
+    const withStanding = (competition: string, rank = 1) => ({
+      ...profile,
+      standing: { rank, competition },
+      standingSummary: `${rank}th in ${competition}`,
+    }) as unknown as TeamProfile;
 
-    const unnamed = renderSpanish(<TeamHeader profile={profile} teamStyle="crest" locale="es" />);
-    expect(unnamed).toContain('1.º en Mexican Liga BBVA MX');
+    it('shows the competition display name for the raw provider league label', () => {
+      const named = renderSpanish(<TeamHeader profile={profile} teamStyle="crest" locale="es" competition={ligaMx} />);
+      expect(named).toContain('1.º en Liga MX');
+      expect(named).not.toContain('Mexican Liga BBVA MX');
 
-    const fallback = renderSpanish(
-      <TeamHeader
-        profile={{ ...profile, standing: null, standingSummary: 'Leaders <b>of</b> Mexican Liga BBVA MX' } as unknown as TeamProfile}
-        teamStyle="crest" locale="es" competitionName="Liga MX"
-      />,
-    );
-    expect(fallback).toContain('Leaders &lt;b&gt;of&lt;/b&gt; Mexican Liga BBVA MX');
+      const unnamed = renderSpanish(<TeamHeader profile={profile} teamStyle="crest" locale="es" />);
+      expect(unnamed).toContain('1.º en Mexican Liga BBVA MX');
+    });
+
+    it.each([
+      ['en', 'Group A', worldCup, '1st in Group A'],
+      ['en', 'Eastern Conference', mls, '1st in Eastern Conference'],
+      ['es', 'Group A', worldCup, '1.º en Group A'],
+      ['es', 'Western Conference', mls, '1.º en Western Conference'],
+    ] as const)('keeps the group or conference name rather than the competition name (%s, %s)', (locale, table, competition, expected) => {
+      const html = renderToStaticMarkup(
+        <TeamHeader profile={withStanding(table)} teamStyle="crest" locale={locale} competition={competition} />,
+      );
+      expect(html).toContain(expected);
+      expect(html).not.toContain(competition.name.replace("'", '&#x27;'));
+    });
+
+    it("leaves a league label alone on a page for a different competition", () => {
+      const html = renderSpanish(<TeamHeader profile={profile} teamStyle="crest" locale="es" competition={mls} />);
+      expect(html).toContain('1.º en Mexican Liga BBVA MX');
+    });
+
+    it('prints the provider sentence verbatim, escaped, when there is no structured standing', () => {
+      const html = renderSpanish(
+        <TeamHeader
+          profile={{ ...profile, standing: null, standingSummary: 'Leaders <b>of</b> Mexican Liga BBVA MX' } as unknown as TeamProfile}
+          teamStyle="crest" locale="es" competition={ligaMx}
+        />,
+      );
+      expect(html).toContain('Leaders &lt;b&gt;of&lt;/b&gt; Mexican Liga BBVA MX');
+      expect(html).not.toContain('of Liga MX');
+    });
   });
 
   it.each([

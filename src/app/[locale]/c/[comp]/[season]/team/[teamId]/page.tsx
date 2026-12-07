@@ -117,7 +117,7 @@ export default async function TeamPage({ params }: Params) {
         }}
         teamStyle={rc.competition.teamStyle}
         follow={{ teamId: resolvedParams.teamId, competitionId: rc.competition.id, name: profile.team.name }}
-        competitionName={rc.competition.name}
+        competition={rc.competition}
         locale={locale}
       />
 

@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import type { TeamProfile } from '@/server/data/types';
-import type { TeamStyle } from '@/server/data/competitions';
+import type { Competition, TeamStyle } from '@/server/data/competitions';
+import { standingCompetitionLabel } from '@/server/data/standingCompetition';
 import type { Locale } from '@/i18n/config';
 import { getTranslator, type Translator } from '@/i18n/translate';
 import TeamBadge from './TeamBadge';
@@ -76,14 +77,15 @@ export default function TeamHeader(
     teamStyle,
     locale,
     follow,
-    competitionName,
+    competition,
   }: {
     profile: TeamHeaderProfile;
     teamStyle: TeamStyle;
     locale: Locale;
     follow?: TeamFollow;
-    /** The competition's own display name; ESPN's raw one ("Mexican Liga BBVA MX") is the fallback. */
-    competitionName?: string;
+    /** Lets ESPN's raw league label ("Mexican Liga BBVA MX") read as the site's name for it. Group
+     *  and conference names are never rewritten. */
+    competition?: Pick<Competition, 'id' | 'name'>;
   },
 ) {
   const t = getTranslator(locale);
@@ -124,7 +126,13 @@ export default function TeamHeader(
           {profile.standingSummary && (
             <span className="tm-standing">
               {profile.standing
-                ? t('team.standingIn', profile.standing.rank, competitionName ?? profile.standing.competition)
+                ? t(
+                    'team.standingIn',
+                    profile.standing.rank,
+                    competition
+                      ? standingCompetitionLabel(profile.standing.competition, competition)
+                      : profile.standing.competition,
+                  )
                 : profile.standingSummary}
             </span>
           )}
