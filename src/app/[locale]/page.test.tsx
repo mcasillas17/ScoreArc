@@ -527,14 +527,29 @@ describe('Home digest', () => {
       expect(html).not.toContain('Player 6');
     });
 
-    // Six boards used to fill the page; now one card is switched between them.
-    it('renders one card with a switcher button per competition', async () => {
+    // Six boards used to fill the page; now one card is switched between them,
+    // with the first four labelled and the rest behind a "+N more" toggle.
+    it('renders one card with four labelled pills and a toggle for the rest', async () => {
       vi.spyOn(dataStore, 'getLiveWindow').mockResolvedValue([]);
       vi.spyOn(dataStore, 'getLeaders').mockResolvedValue({ scorers: [leader(1, 'Solo')], assists: [] });
       const html = await renderLocalized(await Home({ params: { locale: 'en' } }));
+      expect(ONGOING.length).toBeGreaterThan(4);
       expect(count(html, 'class="dg-board"')).toBe(1);
-      expect(count(html, 'class="dg-pick"')).toBe(ONGOING.length);
+      expect(count(html, 'class="dg-pick" aria-pressed')).toBe(4);
       expect(count(html, 'class="dg-pick" aria-pressed="true"')).toBe(1);
+      for (const comp of ONGOING.slice(0, 4)) expect(html).toContain(`<span class="dg-pick-label">${comp.shortName}</span>`);
+      expect(html).not.toContain(`<span class="dg-pick-label">${ONGOING[4].shortName}</span>`);
+      expect(count(html, 'dg-pick-more')).toBe(1);
+      expect(html).toContain(`+${ONGOING.length - 4} more</button>`);
+      expect(html).toContain('aria-expanded="false"');
+    });
+
+    it('links the board header to the full players leaderboard', async () => {
+      vi.spyOn(dataStore, 'getLiveWindow').mockResolvedValue([]);
+      vi.spyOn(dataStore, 'getLeaders').mockResolvedValue({ scorers: [leader(1, 'Solo')], assists: [] });
+      const html = await renderLocalized(await Home({ params: { locale: 'en' } }));
+      const seasonId = resolveSeason(FIRST)!.season.id;
+      expect(html).toContain(`class="dg-blink" href="/en/c/${FIRST}/${seasonId}/players">All leaders →</a>`);
     });
 
     // The card opens on its first board, so the competition playing now has to

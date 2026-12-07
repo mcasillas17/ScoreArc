@@ -3274,23 +3274,35 @@ a.sn-item:hover { color: var(--text); }
 .dg-status--live { color: var(--live-red); }
 
 /* --- Leading scorers --- */
-/* The competition switcher: orbital roundels echoing the site's arc geometry,
-   backed by a faint light tint so dark crests remain legible on dark cards. */
+/* The competition switcher: labelled pills, each leading with the competition's
+   mark in a faint light disc so dark crests stay legible on dark cards. Labels
+   are --text-muted (6:1) at rest and --text (10:1+) when hovered or selected,
+   so nothing here relies on opacity to dim text. */
 .dg-switch { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .dg-pick {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-height: 40px; min-width: 40px; padding: 0 7px;
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 40px; min-width: 40px; max-width: 100%; padding: 0 12px 0 6px;
   background: rgba(255, 255, 255, 0.05); border: 1px solid var(--hairline); border-radius: 999px;
-  cursor: pointer; opacity: 0.78;
-  transition: opacity 0.16s var(--ease-out), border-color 0.16s var(--ease-out), background-color 0.16s var(--ease-out);
+  color: var(--text-muted); font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1;
+  cursor: pointer;
+  transition: color 0.16s var(--ease-out), border-color 0.16s var(--ease-out), background-color 0.16s var(--ease-out);
 }
-.dg-pick:hover { opacity: 1; border-color: var(--border); background: rgba(255, 255, 255, 0.09); }
+.dg-pick:hover { color: var(--text); border-color: var(--border); background: rgba(255, 255, 255, 0.09); }
 .dg-pick[aria-pressed="true"] {
-  opacity: 1;
+  color: var(--text);
   border-color: var(--brand-bright);
   background: color-mix(in srgb, var(--brand) 16%, rgba(255, 255, 255, 0.06));
 }
-.dg-pick:focus-visible { outline: 2px solid var(--brand-bright); outline-offset: 2px; opacity: 1; }
+.dg-pick:focus-visible { outline: 2px solid var(--brand-bright); outline-offset: 2px; }
+.dg-pick-mark {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  min-width: 28px; height: 28px; padding: 0 4px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+}
+.dg-pick-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The fold-away toggle is text only, in the brand colour (8:1 on the pill). */
+.dg-pick-more { padding: 0 14px; color: var(--brand-bright); }
+.dg-pick-more:hover { color: var(--brand-bright); }
 .dg-board {
   background: var(--surface-2);
   border: 1px solid var(--hairline);

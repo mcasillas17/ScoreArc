@@ -74,6 +74,7 @@ export function loadDigestSports(ongoing: Competition[], now: Date, locale: Loca
     const boards = readSection(source, seasons.filter(rc => supportsResource(rc.season, 'leaders')), boardLimit, async rc => ({
       competition: competitionLabel(rc.competition, rc.season.id),
       seasonLabel: rc.season.label,
+      hasPlayers: supportsResource(rc.season, 'players'),
       leaders: (await source.getLeaders(rc)).scorers.slice(0, SCORERS_PER_BOARD),
     }), (rows, coverage) => ({ rows: rows.filter(row => row.leaders.length > 0), coverage }), pool);
     return { matches, boards };
