@@ -7,6 +7,7 @@ import { isLocale } from '@/i18n/config';
 import { getTranslator } from '@/i18n/translate';
 import { inView, ongoingCompetitions, parseView, resolveSeason } from '@/server/data/competitions';
 import { loadDigestSports } from '@/server/data/homeDigest';
+import { createConcurrencyPool } from '@/server/data/mapConcurrent';
 import { collectDatedStories } from '@/server/data/newsFeed';
 import CompetitionMark from '@/components/CompetitionMark';
 import DigestMatches from '@/components/DigestMatches';
@@ -44,8 +45,9 @@ export default async function Home({ params, searchParams }: HomeProps) {
   const edition = view === 'men' ? undefined : resolveSeason('womens-world-cup', '2023');
   const archive = edition?.season.publication === 'archive' ? edition : undefined;
   const ongoing = ongoingCompetitions().filter((c) => inView(c, view));
-  const { matches, boards } = loadDigestSports(ongoing, now, locale);
-  const stories = collectDatedStories(now, locale, { perFeed: 2, limit: 6, attributedOnly: view !== 'all' }, ongoing);
+  const pool = createConcurrencyPool(4);
+  const { matches, boards } = loadDigestSports(ongoing, now, locale, undefined, pool);
+  const stories = collectDatedStories(now, locale, { perFeed: 2, limit: 6, attributedOnly: view !== 'all' }, ongoing, pool);
   const loading = <p className="dg-empty" aria-busy="true">{t('common.loading')}</p>;
 
   return (

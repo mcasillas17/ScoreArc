@@ -1,4 +1,4 @@
-import { mapConcurrent } from './mapConcurrent';
+import { mapConcurrent, type ConcurrencyPool } from './mapConcurrent';
 import { collectStories, groupStories, type DigestNewsItem } from '@/lib/digest';
 import { formatRelativeTime } from '@/i18n/format';
 import type { Locale } from '@/i18n/config';
@@ -30,17 +30,23 @@ export async function collectDatedStories(
   locale: Locale,
   { perFeed, limit, attributedOnly = false }: { perFeed: number; limit: number; attributedOnly?: boolean },
   competitions: Competition[] = listCompetitions(),
+  pool?: ConcurrencyPool,
 ): Promise<DigestNewsItem[]> {
-  const feeds = await readFeeds(competitions, 1, attributedOnly);
+  const feeds = await readFeeds(competitions, pool ? 2 : 1, attributedOnly, pool);
   return collectStories(feeds, { perFeed, limit }).map((article) => dated(article, now, locale));
 }
 
-function readFeeds(competitions: Competition[], concurrency: number, attributedOnly = false): Promise<NewsArticle[][]> {
+function readFeeds(
+  competitions: Competition[],
+  concurrency: number,
+  attributedOnly = false,
+  pool?: ConcurrencyPool,
+): Promise<NewsArticle[][]> {
   return mapConcurrent(competitions, concurrency, async comp => {
     const rc = resolveSeason(comp.id)!;
     if (!supportsResource(rc.season, 'news')) return [];
     return dataStore.getNews(rc, attributedOnly).catch((): NewsArticle[] => []);
-  });
+  }, pool);
 }
 
 function dated(article: NewsArticle, now: Date, locale: Locale): DigestNewsItem {

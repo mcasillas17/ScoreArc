@@ -93,6 +93,8 @@ interface DataDeps {
   propagateUnavailable?: boolean;
   cacheProfiles?: boolean;
   cacheEditionTeams?: boolean;
+  /** Share cross-worker Next Data Cache + SWR on the production ESPN store. */
+  cacheSharedData?: boolean;
   loadSquad?: (rc: CompetitionSeason, teamId: string, asOfDate: string | undefined, verifyAfter?: number) => Promise<SquadPlayer[]>;
   fetchJson: ScoreboardFetchJson;
   cache: TtlCache<unknown>;
@@ -155,6 +157,38 @@ export function createDataStore(deps: DataDeps): DataStore {
   // Cache keys are scoped per competition AND season so editions never collide.
   const key = (rc: CompetitionSeason, k: string) => `${rc.competition.id}:${rc.season.id}:${k}`;
   const slug = (rc: CompetitionSeason) => rc.competition.espnSlug;
+  const sharedRead = Boolean(deps.cacheSharedData && !deps.propagateUnavailable);
+
+  /**
+   * Coalesce concurrent misses in-process (singleflight) and, on the shared
+   * production ESPN store, pair in-memory SWR with Next's cross-worker Data Cache.
+   */
+  function readCached<T>(
+    cacheKey: string,
+    tag: string,
+    revalidateSec: number,
+    fetchFresh: () => Promise<T>,
+    policy: (value: T) => { ttlMs: number; staleMs?: number },
+    signal?: AbortSignal,
+  ): Promise<T> {
+    return deps.cache.load<T>(
+      cacheKey,
+      async () => {
+        if (!sharedRead) {
+          const value = await fetchFresh();
+          return { value, ttlMs: policy(value).ttlMs };
+        }
+        const load = AsyncLocalStorage.bind(fetchFresh);
+        let direct: Promise<T> | undefined;
+        const refresh = () => direct ??= load();
+        const read = unstable_cache(refresh.bind(null), [tag, cacheKey], { revalidate: revalidateSec });
+        const value = await read().catch(refresh);
+        const { ttlMs, staleMs } = policy(value);
+        return { value, ttlMs, staleMs };
+      },
+      { allowStale: sharedRead, signal },
+    );
+  }
 
   // Both leaderboards arrive in ONE /statistics response. Fetch it once, map
   // both, cache the pair — rendering two tables must not mean two requests for
@@ -163,19 +197,23 @@ export function createDataStore(deps: DataDeps): DataStore {
     rc: CompetitionSeason,
   ): Promise<{ scorers: StatLeader[]; assists: StatLeader[] }> {
     const k = key(rc, 'leaders');
-    const cached = deps.cache.get(k) as { scorers: StatLeader[]; assists: StatLeader[] } | undefined;
-    if (cached) return cached;
-    const strict = requiresEditionEvidence(rc);
-    const raw = await deps.fetchJson(statisticsUrl(slug(rc), strict ? providerYear(rc.season) : undefined));
-    if (strict) verifyLeadersEdition(raw, rc);
-    // Ten is the Golden Boot race; twenty is a list nobody scrolls. The mapper
-    // keeps its wider default for any caller that wants the tail.
-    const boards = {
-      scorers: mapLeaders(raw, 'goalsLeaders', TOP_SCORERS_SHOWN),
-      assists: mapLeaders(raw, 'assistsLeaders', TOP_SCORERS_SHOWN),
-    };
-    deps.cache.set(k, boards, 60_000);
-    return boards;
+    return readCached(
+      k,
+      'espn-leaders-v1',
+      300,
+      async () => {
+        const strict = requiresEditionEvidence(rc);
+        const raw = await deps.fetchJson(statisticsUrl(slug(rc), strict ? providerYear(rc.season) : undefined));
+        if (strict) verifyLeadersEdition(raw, rc);
+        // Ten is the Golden Boot race; twenty is a list nobody scrolls. The mapper
+        // keeps its wider default for any caller that wants the tail.
+        return {
+          scorers: mapLeaders(raw, 'goalsLeaders', TOP_SCORERS_SHOWN),
+          assists: mapLeaders(raw, 'assistsLeaders', TOP_SCORERS_SHOWN),
+        };
+      },
+      () => sharedRead ? { ttlMs: 300_000, staleMs: 900_000 } : { ttlMs: 60_000 },
+    );
   }
 
   // All three callers map the window returned by fetchScoreboardWindow, after
@@ -196,15 +234,30 @@ export function createDataStore(deps: DataDeps): DataStore {
   ): Promise<Match[]> {
     signal?.throwIfAborted();
     const k = key(rc, `${kind}:${range}`);
-    const cached = deps.cache.get(k) as Match[] | undefined;
-    if (cached) return cached;
-    const raw = await fetchScoreboardWindow(rc, range, deps.fetchJson, signal);
-    const matches = scopedScoreboard(rc, raw)
-      .sort((a, b) => new Date(a.kickoff).getTime() - new Date(b.kickoff).getTime());
-    let ttlMs = 10_000;
-    if (kind === 'fixtures') ttlMs = isSettledMatchRange(range, matches, now()) ? SETTLED_ORIGIN_TTL_MS : 120_000;
-    deps.cache.set(k, matches, ttlMs);
-    return matches;
+    const revalidateSec = kind === 'fixtures' ? 120 : 15;
+    return readCached(
+      k,
+      `espn-window-${kind}-v1`,
+      revalidateSec,
+      async () => {
+        const raw = await fetchScoreboardWindow(rc, range, deps.fetchJson, sharedRead ? undefined : signal);
+        return scopedScoreboard(rc, raw)
+          .sort((a, b) => new Date(a.kickoff).getTime() - new Date(b.kickoff).getTime());
+      },
+      (matches) => {
+        if (kind === 'fixtures') {
+          const settled = isSettledMatchRange(range, matches, now());
+          const ttlMs = settled ? SETTLED_ORIGIN_TTL_MS : 120_000;
+          return sharedRead ? { ttlMs, staleMs: settled ? 1_800_000 : 300_000 } : { ttlMs };
+        }
+        if (!sharedRead) return { ttlMs: 10_000 };
+        const hasLive = matches.some(m => m.state === 'live');
+        return hasLive
+          ? { ttlMs: 10_000, staleMs: 25_000 }
+          : { ttlMs: 30_000, staleMs: 90_000 };
+      },
+      signal,
+    );
   }
 
   function getFixtures(rc: CompetitionSeason, range: string, signal?: AbortSignal): Promise<Match[]> {
@@ -282,41 +335,48 @@ export function createDataStore(deps: DataDeps): DataStore {
 
   async function loadStandings(rc: CompetitionSeason, strict = requiresEditionEvidence(rc), signal?: AbortSignal): Promise<Group[]> {
     const k = key(rc, strict ? 'standings:verified' : 'standings');
-    const cached = deps.cache.get(k) as Group[] | Error | undefined;
-    if (cached instanceof Error) throw cached;
-    if (cached) return cached;
-    // Some competitions have no published table at all — ESPN's /standings
-    // returns `{}` for the Leagues Cup even for finished seasons. Compute it
-    // from results instead of returning nothing.
-    const computed = rc.season.computedTables;
-    if (computed) {
-      const groups = await computeTables(rc, computed, signal);
-      deps.cache.set(k, groups, 60_000);
-      return groups;
-    }
-    const raw = await deps.fetchJson(standingsUrl(slug(rc), strict ? providerYear(rc.season) : undefined),
-      strict || signal ? { signal: signal ?? AbortSignal.timeout(15_000), maxBytes: 4 * 1024 * 1024 } : undefined);
-    let groups: Group[];
-    try {
-      if (strict) verifyStandingsEdition(raw, rc);
-      groups = mapStandings(raw, rc.competition.shortName, !!rc.season.playoffFormat);
-    } catch (error) {
-      // A rejected table is cached like an accepted one: the standings page
-      // and the team and player indexes all read it, and a provider that
-      // keeps serving it must not cost an upstream fetch per read.
-      if (!(error instanceof EspnEditionError)) deps.cache.set(k, error, 60_000);
-      throw error;
-    }
-    // A conference-split league also races for something league-wide that no
-    // provider tabulates — MLS's Supporters' Shield. Merge it here so the view
-    // receives it as one more table and needs no special case.
-    const overall = rc.season.overallTable;
-    if (overall) {
-      const merged = computeOverallTable(groups, overall);
-      if (merged) groups.push(merged);
-    }
-    deps.cache.set(k, groups, 60_000);
-    return groups;
+    const cachedErr = deps.cache.get(k);
+    if (cachedErr instanceof Error) throw cachedErr;
+    return readCached(
+      k,
+      'espn-standings-v1',
+      120,
+      async () => {
+        // Some competitions have no published table at all — ESPN's /standings
+        // returns `{}` for the Leagues Cup even for finished seasons. Compute it
+        // from results instead of returning nothing.
+        const computed = rc.season.computedTables;
+        if (computed) return computeTables(rc, computed, sharedRead ? undefined : signal);
+        const raw = await deps.fetchJson(
+          standingsUrl(slug(rc), strict ? providerYear(rc.season) : undefined),
+          strict || (!sharedRead && signal)
+            ? { signal: (!sharedRead && signal) || AbortSignal.timeout(15_000), maxBytes: 4 * 1024 * 1024 }
+            : undefined,
+        );
+        let groups: Group[];
+        try {
+          if (strict) verifyStandingsEdition(raw, rc);
+          groups = mapStandings(raw, rc.competition.shortName, !!rc.season.playoffFormat);
+        } catch (error) {
+          // A rejected table is cached like an accepted one: the standings page
+          // and the team and player indexes all read it, and a provider that
+          // keeps serving it must not cost an upstream fetch per read.
+          if (!(error instanceof EspnEditionError)) deps.cache.set(k, error, 60_000);
+          throw error;
+        }
+        // A conference-split league also races for something league-wide that no
+        // provider tabulates — MLS's Supporters' Shield. Merge it here so the view
+        // receives it as one more table and needs no special case.
+        const overall = rc.season.overallTable;
+        if (overall) {
+          const merged = computeOverallTable(groups, overall);
+          if (merged) groups.push(merged);
+        }
+        return groups;
+      },
+      () => sharedRead ? { ttlMs: 120_000, staleMs: 600_000 } : { ttlMs: 60_000 },
+      signal,
+    );
   }
 
   // Current roster ages roll over together at midnight UTC, including cached pages.
@@ -377,32 +437,37 @@ export function createDataStore(deps: DataDeps): DataStore {
   }
 
   async function getEditionTeams(rc: CompetitionSeason, signal?: AbortSignal): Promise<Team[]> {
-    const shared = deps.cacheEditionTeams && !deps.propagateUnavailable;
+    const shared = Boolean(deps.cacheEditionTeams && !deps.propagateUnavailable);
     const k = key(rc, shared ? 'edition-teams:shared' : 'edition-teams');
-    const cached = deps.cache.get(k) as Team[] | undefined;
-    if (cached) return cached;
     if (!shared) {
-      const teams = await readEditionTeams(rc, signal);
-      deps.cache.set(k, teams, EDITION_TEAMS_TTL);
-      return teams;
+      return deps.cache.load<Team[]>(
+        k,
+        async () => ({ value: await readEditionTeams(rc, signal), ttlMs: EDITION_TEAMS_TTL }),
+        { signal },
+      );
     }
 
-    const load = AsyncLocalStorage.bind(async () => {
-      const teams = await readEditionTeams(rc, signal);
-      signal?.throwIfAborted();
-      return { teams, observedAt: now() };
-    });
-    let pending: ReturnType<typeof load> | undefined;
-    const refresh = () => pending ??= load();
-    const read = unstable_cache(refresh.bind(null), ['espn-edition-teams-v1', k], { revalidate: EDITION_TEAMS_TTL / 1000 });
-    const snapshot = await read().catch(refresh);
-    // A stale entrant set could give a transferred player the wrong public slug.
-    // Join Next's refresh and keep the original deadline on cross-worker hits.
-    const age = now() - snapshot.observedAt;
-    const current = pending || age < 0 || age >= EDITION_TEAMS_TTL ? await refresh() : snapshot;
-    signal?.throwIfAborted();
-    deps.cache.set(k, current.teams, EDITION_TEAMS_TTL - (now() - current.observedAt));
-    return current.teams;
+    return deps.cache.load<Team[]>(
+      k,
+      async () => {
+        const load = AsyncLocalStorage.bind(async () => {
+          const teams = await readEditionTeams(rc, signal);
+          signal?.throwIfAborted();
+          return { teams, observedAt: now() };
+        });
+        let pending: ReturnType<typeof load> | undefined;
+        const refresh = () => pending ??= load();
+        const read = unstable_cache(refresh.bind(null), ['espn-edition-teams-v1', k], { revalidate: EDITION_TEAMS_TTL / 1000 });
+        const snapshot = await read().catch(refresh);
+        // A stale entrant set could give a transferred player the wrong public slug.
+        // Join Next's refresh and keep the original deadline on cross-worker hits.
+        const age = now() - snapshot.observedAt;
+        const current = pending || age < 0 || age >= EDITION_TEAMS_TTL ? await refresh() : snapshot;
+        signal?.throwIfAborted();
+        return { value: current.teams, ttlMs: EDITION_TEAMS_TTL - (now() - current.observedAt) };
+      },
+      { signal },
+    );
   }
 
   type PlayerRead = {
@@ -507,12 +572,17 @@ export function createDataStore(deps: DataDeps): DataStore {
       signal?.throwIfAborted();
       const range = forwardRange(new Date(now()));
       const k = key(rc, `upcoming:${range}`);
-      let upcoming = deps.cache.get(k) as Match[] | undefined;
-      if (!upcoming) {
-        const raw = await fetchScoreboardWindow(rc, range, deps.fetchJson, signal);
-        upcoming = scopedScoreboard(rc, raw).filter(m => m.state === 'scheduled').sort(compareUpcomingMatches);
-        deps.cache.set(k, upcoming, 60_000);
-      }
+      const upcoming = await readCached(
+        k,
+        'espn-upcoming-v1',
+        120,
+        async () => {
+          const raw = await fetchScoreboardWindow(rc, range, deps.fetchJson, sharedRead ? undefined : signal);
+          return scopedScoreboard(rc, raw).filter(m => m.state === 'scheduled').sort(compareUpcomingMatches);
+        },
+        () => sharedRead ? { ttlMs: 120_000, staleMs: 300_000 } : { ttlMs: 60_000 },
+        signal,
+      );
       return upcoming.slice(0, limit);
     },
 
@@ -732,48 +802,62 @@ export function createDataStore(deps: DataDeps): DataStore {
       return waitForPlayer(active, signal, false, onOverview);
     },
 
-    getStandings: loadStandings,
+    getStandings: (rc) => loadStandings(rc),
 
     async getBracket(rc): Promise<BracketRound[]> {
       const k = key(rc, 'bracket');
-      const cached = deps.cache.get(k) as BracketRound[] | undefined;
-      if (cached) return cached;
-      const raw = rc.season.bracketDatesRange
-        ? await fetchScoreboardWindow(rc, rc.season.bracketDatesRange, deps.fetchJson, undefined, 184)
-        : await deps.fetchJson(scoreboardUrl(slug(rc)), {
-          signal: AbortSignal.timeout(15_000), maxBytes: 4 * 1024 * 1024,
-        });
-      if (!rc.season.bracketDatesRange && requiresEditionEvidence(rc)) verifyUndatedScoreboard(raw, rc);
-      let groups: Group[] = [];
-      if (rc.season.playoffFormat && supportsResource(rc.season, 'standings')) {
-        try {
-          groups = rc.season.playoffFormat === 'liga-mx-apertura' ? await loadStandings(rc, true) : await store.getStandings(rc);
-        } catch (error) {
-          // Published matches stand on their own. A projection requires the table.
-          const published = mapBracket(raw, rc.season.playoffFormat);
-          if (published.length) {
-            healthContext().onDependencyFailure?.('espn', dependencyFault(error));
-            return published;
+      return readCached(
+        k,
+        'espn-bracket-v1',
+        rc.season.concluded || rc.season.publication === 'archive' ? 3600 : 15,
+        async () => {
+          const raw = rc.season.bracketDatesRange
+            ? await fetchScoreboardWindow(rc, rc.season.bracketDatesRange, deps.fetchJson, undefined, 184)
+            : await deps.fetchJson(scoreboardUrl(slug(rc)), {
+              signal: AbortSignal.timeout(15_000), maxBytes: 4 * 1024 * 1024,
+            });
+          if (!rc.season.bracketDatesRange && requiresEditionEvidence(rc)) verifyUndatedScoreboard(raw, rc);
+          let groups: Group[] = [];
+          if (rc.season.playoffFormat && supportsResource(rc.season, 'standings')) {
+            try {
+              groups = rc.season.playoffFormat === 'liga-mx-apertura' ? await loadStandings(rc, true) : await store.getStandings(rc);
+            } catch (error) {
+              // Published matches stand on their own. A projection requires the table.
+              const published = mapBracket(raw, rc.season.playoffFormat);
+              if (published.length) {
+                healthContext().onDependencyFailure?.('espn', dependencyFault(error));
+                return published;
+              }
+              throw error;
+            }
           }
-          throw error;
-        }
-      }
-      const rounds = mapBracket(raw, rc.season.playoffFormat, groups);
-      deps.cache.set(k, rounds, isSettledBracket(rc, rounds, now()) ? SETTLED_ORIGIN_TTL_MS : 8_000);
-      return rounds;
+          return mapBracket(raw, rc.season.playoffFormat, groups);
+        },
+        (rounds) => {
+          const settled = isSettledBracket(rc, rounds, now());
+          if (!sharedRead) return { ttlMs: settled ? SETTLED_ORIGIN_TTL_MS : 8_000 };
+          return settled
+            ? { ttlMs: 3_600_000, staleMs: 3_600_000 }
+            : { ttlMs: 15_000, staleMs: 45_000 };
+        },
+      );
     },
 
     getLeaders: loadLeaders,
 
     async getNews(rc, attributedOnly = false): Promise<NewsArticle[]> {
       const k = key(rc, attributedOnly ? 'news:attributed' : 'news');
-      const cached = deps.cache.get(k) as NewsArticle[] | undefined;
-      if (cached) return cached;
-      const raw = await deps.fetchJson(newsUrl(slug(rc)));
-      const news = requiresEditionEvidence(rc) || attributedOnly
-        ? mapAttributedNews(raw, rc.competition.espnLeagueId, rc.competition.espnSlug) : mapNews(raw);
-      deps.cache.set(k, news, 90_000);
-      return news;
+      return readCached(
+        k,
+        'espn-news-v1',
+        180,
+        async () => {
+          const raw = await deps.fetchJson(newsUrl(slug(rc)));
+          return requiresEditionEvidence(rc) || attributedOnly
+            ? mapAttributedNews(raw, rc.competition.espnLeagueId, rc.competition.espnSlug) : mapNews(raw);
+        },
+        () => sharedRead ? { ttlMs: 180_000, staleMs: 600_000 } : { ttlMs: 90_000 },
+      );
     },
   };
   return withEditionResources(store);
@@ -807,7 +891,7 @@ async function loadEspnSquad(rc: CompetitionSeason, teamId: string, asOfDate: st
   rosterObservedAt.set(result.squad, result.observedAt);
   return result.squad;
 }
-export const espnDataStore = createDataStore({ fetchJson: boundedFetchJson, cache: espnCache, loadSquad: loadEspnSquad, cacheProfiles: true, cacheEditionTeams: true });
+export const espnDataStore = createDataStore({ fetchJson: boundedFetchJson, cache: espnCache, loadSquad: loadEspnSquad, cacheProfiles: true, cacheEditionTeams: true, cacheSharedData: true });
 espnIndexSources.add(espnDataStore);
 export const dataStore: DataStore = configuredDataStore({
   espn: espnDataStore,
