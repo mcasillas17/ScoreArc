@@ -371,6 +371,7 @@ export const es = {
   'home.digest.scorersUnavailable': 'Las tablas de goleo no están disponibles por el momento.',
   'home.digest.scorersPartial': 'Algunas tablas de goleo no están disponibles.',
   'home.digest.browse': 'Explorar competiciones',
+  'home.digest.moreMatches': (count: number) => `+${count} más hoy`,
   'home.digest.archive': 'Del archivo',
   'home.digest.domestic': 'Ligas nacionales',
   'home.digest.clubCups': 'Copas de clubes',

@@ -3130,6 +3130,15 @@ a.sn-item:hover { color: var(--text); }
   white-space: nowrap;
 }
 .dg-more:hover { text-decoration: underline; }
+/* The overflow cue under the match grid: quiet, but a full-size touch target. */
+.dg-more-matches {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin: -6px 0 0;
+  font-size: 13px;
+}
+.dg-more-matches:focus-visible { outline: 2px solid var(--brand-bright); outline-offset: 2px; }
 /* The standalone news page: one column, held to a reading measure rather than
    the digest's full 1180px. */
 .dg-onecol { max-width: none; }

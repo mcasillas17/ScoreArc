@@ -383,6 +383,7 @@ export const en = {
   'home.digest.scorersUnavailable': 'Scoring boards are unavailable right now.',
   'home.digest.scorersPartial': 'Some scoring boards are unavailable.',
   'home.digest.browse': 'Browse competitions',
+  'home.digest.moreMatches': (count: number) => `+${count} more today`,
   'home.digest.archive': 'From the archive',
   'home.digest.domestic': 'Domestic leagues',
   'home.digest.clubCups': 'Club cups',

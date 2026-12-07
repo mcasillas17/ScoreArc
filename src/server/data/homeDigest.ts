@@ -10,8 +10,13 @@ import { chooseWhatsOn, whatsOnHeadline } from '@/lib/digest';
 
 /** How many match cards the digest shows. A digest is a glance; the nav is the
  *  way into a competition's full list. This is also the whole page's match
- *  budget — no match may appear twice on it. */
-const WHATS_ON_SHOWN = 6;
+ *  budget — no match may appear twice on it.
+ *
+ *  The grid is two columns and a lead card spans both. One lead takes five
+ *  cards (1 + 2 pairs); two live leads take six (2 + 2 pairs). Any other count
+ *  leaves a lone card in a half-empty row. */
+const WHATS_ON_SHOWN_ONE_LEAD = 5;
+const WHATS_ON_SHOWN_TWO_LEADS = 6;
 /** The switcher shows the top five for whichever competition is selected. */
 const SCORERS_PER_BOARD = 5;
 
@@ -117,11 +122,16 @@ function digestMatches(rows: LiveEntry[], now: Date, locale: Locale) {
   const msUntilKickoff = (e: LiveEntry) => new Date(e.match.kickoff).getTime() - now.getTime();
   const msToNext = buckets.upcoming.length > 0 ? msUntilKickoff(buckets.upcoming[0]) : null;
   const { mode, pool } = chooseWhatsOn(buckets, msUntilKickoff);
-  const shown = pool.slice(0, WHATS_ON_SHOWN);
+  // Mirrors DigestMatches' isLead: a second card leads only beside a live first.
+  const twoLeads = pool.length >= 2 && pool[0].match.state === 'live' && pool[1].match.state === 'live';
+  const shown = pool.slice(0, twoLeads ? WHATS_ON_SHOWN_TWO_LEADS : WHATS_ON_SHOWN_ONE_LEAD);
   // The count the heading quotes is the number of cards below it.
   const headline = whatsOnHeadline(mode, shown.length, msToNext, locale);
   // `shown` is the head of `pool`, so the competitions on the cards come first.
   const active = [...new Set(pool.map((e) => e.competition.id))];
+  const overflowCount = pool.length - shown.length;
+  const next = pool[shown.length]?.competition;
+  const moreHref = next ? `/${locale}/c/${next.id}/${next.seasonId}/matches` : null;
 
-  return { headline, shown, active };
+  return { headline, shown, active, overflowCount, moreHref };
 }

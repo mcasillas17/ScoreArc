@@ -69,9 +69,12 @@ export default async function Home({ params, searchParams }: HomeProps) {
       <div className={archive ? 'dg-matchday-archive' : undefined}>
         <section className="dg-sec">
           <Suspense fallback={<div className="dg-mgrid--loading">{loading}</div>}>
-            {matches.then(({ shown, coverage }) => <>
+            {matches.then(({ shown, overflowCount, moreHref, coverage }) => <>
               {coverage === 'partial' && <p className="dg-empty" role="status">{t('home.digest.partial')}</p>}
               {shown.length > 0 && <DigestMatches entries={shown} />}
+              {overflowCount > 0 && moreHref && <Link className="dg-more dg-more-matches" prefetch={false} href={moreHref}>
+                {t('home.digest.moreMatches', overflowCount)}
+              </Link>}
               {!shown.length && coverage === 'complete' && <p className="dg-empty">{t('home.digest.emptyMatches')}</p>}
             </>)}
           </Suspense>

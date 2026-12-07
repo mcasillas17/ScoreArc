@@ -244,6 +244,52 @@ describe('Home digest', () => {
     });
   });
 
+  // The grid is two columns and a full-width lead card spans both, so one lead
+  // plus an even number of paired cards is the only shape without an orphan.
+  describe('the match grid cap', () => {
+    const moreLink = (html: string) => html.match(/<a[^>]*class="dg-more dg-more-matches"[^>]*>[^<]*<\/a>/)?.[0];
+
+    it('shows 5 cards (1 lead + 4 paired) on scheduled matchdays and links to more matches when pool overflows', async () => {
+      const scheduled = [1, 2, 3, 4, 5, 6, 7].map((n) => match(`sched${n}`, n));
+      vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(
+        byCompetition({ [FIRST]: scheduled.slice(0, 5), [SECOND]: scheduled.slice(5) }),
+      );
+      const html = await renderLocalized(await Home({ params: { locale: 'en' } }));
+      expect(matchIds(html)).toEqual(['sched1', 'sched2', 'sched3', 'sched4', 'sched5']);
+      const seasonId = resolveSeason(SECOND)!.season.id;
+      const link = moreLink(html);
+      expect(link).toContain(`href="/en/c/${SECOND}/${seasonId}/matches"`);
+      expect(link).toContain('+2 more today');
+      expect(html.indexOf('data-match-id="sched5"')).toBeLessThan(html.indexOf('dg-more-matches'));
+    });
+
+    it('localizes the overflow link', async () => {
+      const scheduled = [1, 2, 3, 4, 5, 6].map((n) => match(`sched${n}`, n));
+      vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(byCompetition({ [FIRST]: scheduled }));
+      const html = await renderLocalized(await Home({ params: { locale: 'es' } }), 'es');
+      const link = moreLink(html);
+      expect(link).toContain(`href="/es/c/${FIRST}/${resolveSeason(FIRST)!.season.id}/matches"`);
+      expect(link).toContain('+1 más hoy');
+    });
+
+    it('shows no overflow link when every match fits', async () => {
+      const scheduled = [1, 2, 3, 4, 5].map((n) => match(`sched${n}`, n));
+      vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(byCompetition({ [FIRST]: scheduled }));
+      const html = await renderLocalized(await Home({ params: { locale: 'en' } }));
+      expect(matchIds(html)).toHaveLength(5);
+      expect(html).not.toContain('dg-more-matches');
+    });
+
+    it('keeps 6 cards (2 live leads + 4 paired) and links to the rest when 2+ are live', async () => {
+      const live = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => match(`live${n}`, 0, 'live'));
+      vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(byCompetition({ [FIRST]: live }));
+      const html = await renderLocalized(await Home({ params: { locale: 'en' } }));
+      expect(matchIds(html)).toHaveLength(6);
+      expect(count(html, 'dg-card--lead')).toBe(2);
+      expect(moreLink(html)).toContain('+2 more today');
+    });
+  });
+
   describe('the mode ladder', () => {
     it('shows live matches ahead of imminent kickoffs', async () => {
       vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(
