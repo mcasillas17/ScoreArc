@@ -333,19 +333,28 @@ describe('workflow wiring', () => {
 
   it('retains the required test name and gates every production caller on its success', () => {
     const ci = readFileSync('.github/workflows/ci.yml', 'utf8');
-    // `test` gates on both halves and is never skipped: always() plus an explicit
-    // success check, because a skipped required check passes branch protection.
-    const gate = ci.split('\n  test:\n')[1]?.split('\n\n')[0] ?? '';
-    expect(gate).toContain('needs: [frontend, backend]');
-    expect(gate).toMatch(/^    if: always\(\)$/m);
-    expect(gate).toContain('[ "$FRONTEND" = success ] && [ "$BACKEND" = success ]');
-    expect(ci).not.toMatch(/  (frontend|backend):\n\s+(if|needs):/);
+    const workflow = load(ci) as { jobs: Record<string, { if?: string; needs?: unknown; permissions?: Record<string, string>; steps: { name?: string; uses?: string; run?: string; env?: Record<string, string> }[] }> };
+    // `test` is the single required job and has no `if:` or `needs:`, so it can
+    // never be skipped by branch protection or dispatch refs.
+    expect(Object.keys(workflow.jobs)).toEqual(['test', 'production']);
+    expect(workflow.jobs.test.if).toBeUndefined();
+    expect(workflow.jobs.test.needs).toBeUndefined();
+    expect(workflow.jobs.test.permissions).toEqual({
+      contents: 'read',
+      actions: 'read',
+      deployments: 'read',
+      'pull-requests': 'read',
+    });
     expect(ci).not.toContain('branches-ignore');
+    expect(ci).not.toContain('paths-ignore');
     expect(ci).toContain('needs: test');
     expect(ci).toContain("needs.test.result == 'success'");
     expect(ci).toContain("github.ref == 'refs/heads/main'");
     for (const command of ['npm test', 'npx tsc --noEmit', 'npm run lint', 'npm run build', 'go test -race ./...', 'go vet ./...', 'Verify database migration rollback']) {
       expect(ci).toContain(command);
+    }
+    for (const action of ci.matchAll(/uses: ([\w/-]+)@([^\s]+)/g)) {
+      expect(action[2]).toMatch(/^[a-f0-9]{40}$/);
     }
   });
   it('removes independently triggerable Fly workflows', () => {
@@ -362,7 +371,9 @@ describe('workflow wiring', () => {
     expect(workflow).toContain("github.repository == 'mcasillas17/ScoreArc'");
     expect(workflow).toContain("github.ref == 'refs/heads/main'");
     expect(workflow).toContain("(github.event_name == 'push' || github.event_name == 'workflow_dispatch')");
-    expect(workflow).toContain('service: [reader, ingester, frontend]');
+    expect(workflow).toContain("needs.test.outputs.services != ''");
+    expect(workflow).toContain("needs.test.outputs.services != '[]'");
+    expect(workflow).toContain("service: ${{ fromJSON(needs.test.outputs.services || '[]') }}");
     expect(workflow).toContain('fail-fast: false');
     expect(workflow).toContain('timeout-minutes: 45');
     expect(workflow).toContain('group: deploy-${{ matrix.service }}');
@@ -589,8 +600,8 @@ describe('ingester publishing step with a stand-in flyctl', () => {
 
 describe('PR schema-head notice', () => {
   const ci = readFileSync('.github/workflows/ci.yml', 'utf8');
-  const workflow = load(ci) as { jobs: { backend: { steps: { name?: string; uses?: string; run?: string }[] } } };
-  const steps = workflow.jobs.backend.steps;
+  const workflow = load(ci) as { jobs: { test: { steps: { name?: string; uses?: string; run?: string }[] } } };
+  const steps = workflow.jobs.test.steps;
   const warning = steps.find(step => step.name === 'Warn when this PR raises the schema head');
 
   // A pull_request checkout is the merge commit, so HEAD^1 is the base it merges into.
@@ -629,11 +640,11 @@ describe('PR schema-head notice', () => {
     }
   }
 
-  it('uses the backend checkout and reports an advisory warning only on PRs', () => {
+  it('uses the test checkout and reports an advisory warning only on PRs', () => {
     expect(workflow.jobs).not.toHaveProperty('migration-notice');
     expect(steps[0]).toMatchObject({
       uses: expect.stringMatching(/^actions\/checkout@/),
-      with: { 'fetch-depth': "${{ github.event_name == 'pull_request' && 2 || 1 }}", 'persist-credentials': false },
+      with: { 'fetch-depth': "${{ github.event_name == 'pull_request' && 2 || 0 }}", 'persist-credentials': false },
     });
     expect(steps[1]).toBe(warning);
     expect(warning).toMatchObject({ if: "github.event_name == 'pull_request'", 'continue-on-error': true });
