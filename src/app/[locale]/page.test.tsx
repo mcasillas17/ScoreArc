@@ -544,12 +544,12 @@ describe('Home digest', () => {
       expect(html).toContain('aria-expanded="false"');
     });
 
-    it('links the board header to the full players leaderboard', async () => {
+    it('links the board header to the players directory', async () => {
       vi.spyOn(dataStore, 'getLiveWindow').mockResolvedValue([]);
       vi.spyOn(dataStore, 'getLeaders').mockResolvedValue({ scorers: [leader(1, 'Solo')], assists: [] });
       const html = await renderLocalized(await Home({ params: { locale: 'en' } }));
       const seasonId = resolveSeason(FIRST)!.season.id;
-      expect(html).toContain(`class="dg-blink" href="/en/c/${FIRST}/${seasonId}/players">All leaders →</a>`);
+      expect(html).toContain(`class="dg-blink" href="/en/c/${FIRST}/${seasonId}/players">All players →</a>`);
     });
 
     // The card opens on its first board, so the competition playing now has to

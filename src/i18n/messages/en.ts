@@ -395,7 +395,7 @@ export const en = {
   'home.digest.allNews': 'All news →',
   'home.digest.noScoringBoards': 'No scoring boards are published yet.',
   'home.digest.table': 'Table →',
-  'home.digest.allLeaders': 'All leaders →',
+  'home.digest.allPlayers': 'All players →',
   'home.digest.moreBoards': (count: number) => `+${count} more`,
   'home.digest.fewerBoards': 'Less',
   'home.digest.newsUnavailable': 'News is unavailable right now.',

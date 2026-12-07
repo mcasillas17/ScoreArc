@@ -383,7 +383,7 @@ export const es = {
   'home.digest.allNews': 'Todas las noticias →',
   'home.digest.noScoringBoards': 'Todavía no hay tablas de goleo publicadas.',
   'home.digest.table': 'Tabla →',
-  'home.digest.allLeaders': 'Ver líderes →',
+  'home.digest.allPlayers': 'Todos los jugadores →',
   'home.digest.moreBoards': (count: number) => `+${count} más`,
   'home.digest.fewerBoards': 'Menos',
   'home.digest.newsUnavailable': 'Las noticias no están disponibles en este momento.',

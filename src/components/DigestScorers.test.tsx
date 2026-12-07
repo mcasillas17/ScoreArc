@@ -80,7 +80,7 @@ describe('DigestScorers header link', () => {
   it('links to the competition players page when players are supported', () => {
     renderBoards(boards(2, true));
     const header = screen.getByText('Short 1', { selector: '.dg-bname' }).parentElement!;
-    expect(within(header).getByRole('link', { name: 'All leaders →' }).getAttribute('href')).toBe('/en/c/comp-1/s1/players');
+    expect(within(header).getByRole('link', { name: 'All players →' }).getAttribute('href')).toBe('/en/c/comp-1/s1/players');
   });
 
   it('falls back to the standings table when players are not supported', () => {

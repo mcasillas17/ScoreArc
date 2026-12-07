@@ -20,8 +20,8 @@ export interface ScorerBoard {
    */
   seasonLabel: string;
   leaders: StatLeader[];
-  /** The edition has a players directory, so the header can open the full
-   *  leaderboard rather than only the table. */
+  /** The edition has a players directory, so the header can open it rather
+   *  than only the table. */
   hasPlayers?: boolean;
 }
 
@@ -54,7 +54,7 @@ export default function DigestScorers({ boards }: { boards: ScorerBoard[] }) {
     : boards.filter((b, i) => i < PILLS_SHOWN || b.competition.id === competition.id);
   const hidden = boards.length - visible.length;
   const [linkSection, linkPath, linkLabel] = hasPlayers
-    ? (['Players', 'players', t('home.digest.allLeaders')] as const)
+    ? (['Players', 'players', t('home.digest.allPlayers')] as const)
     : (['Standings', 'standings', t('home.digest.table')] as const);
   return (
     <div className="dg-board">
