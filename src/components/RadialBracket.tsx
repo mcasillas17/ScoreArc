@@ -412,7 +412,7 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
       <svg
         viewBox={`${VIEW_MIN} ${VIEW_MIN} ${VIEW_SIZE} ${VIEW_SIZE}`}
         aria-label={bracketLabel}
-        role={tieControls ? 'group' : 'img'}
+        role="group"
         style={{
           width: '100%',
           height: 'auto',

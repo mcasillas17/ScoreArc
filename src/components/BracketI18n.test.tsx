@@ -400,6 +400,24 @@ describe('bracket resolved on load', () => {
       expect(screen.getByRole('dialog', { name: 'Match details' })).toBeTruthy();
     });
 
+    it('groups the bracket SVG instead of flattening focusable roundels into an image', () => {
+      motion(false);
+      const { container, unmount } = render(radial({ rounds }));
+      const svg = container.querySelector('svg[aria-label]');
+      expect(svg?.querySelectorAll('[role="button"][tabindex="0"]').length).toBeGreaterThan(0);
+      expect(svg?.getAttribute('role')).toBe('group');
+      unmount();
+
+      const predict = render(radial({ rounds, mode: 'predict' }));
+      expect(predict.container.querySelector('svg[aria-label]')?.getAttribute('role')).toBe('group');
+      predict.unmount();
+
+      const staticBracket = render(radial({ rounds: [] }));
+      const staticSvg = staticBracket.container.querySelector('svg[aria-label]');
+      expect(staticSvg?.querySelector('[role="button"]')).toBeNull();
+      expect(staticSvg?.getAttribute('role')).not.toBe('img');
+    });
+
     it('leaves a team with no match to open as a non-interactive image', () => {
       motion(false);
       const withPlaceholder: BracketRound[] = [{
