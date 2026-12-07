@@ -4,6 +4,7 @@ import { trackEvent } from '@/lib/telemetry/client';
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useTranslations } from '@/i18n/I18nProvider';
 import {
   RAIL_REACH_COLLAPSED,
   RAIL_STEP_DEG,
@@ -98,6 +99,7 @@ export default function NavDial({
   onNavigate,
   hint,
 }: NavDialProps) {
+  const t = useTranslations();
   const ref = useRef<HTMLDivElement>(null);
   const focusedCrest = useRef<HTMLAnchorElement | null>(null);
   // `angle` is the pointer's bearing from the dial's centre and `turned` the
@@ -389,6 +391,38 @@ export default function NavDial({
           </div>
         );
       })}
+      {variant === 'rail' && n > reach * 2 + 1 && (
+        <>
+          <button
+            type="button"
+            className="sn-dial-step sn-dial-step--prev"
+            aria-label={t('nav.dialPrev')}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              learned();
+              onFocusChange(snapFocus(focus - 1, n));
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <polyline points="18 15 12 9 6 15" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="sn-dial-step sn-dial-step--next"
+            aria-label={t('nav.dialNext')}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              learned();
+              onFocusChange(snapFocus(focus + 1, n));
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </button>
+        </>
+      )}
     </div>
   );
 }

@@ -268,9 +268,9 @@ components:
 
 ### Navigation Chrome (`SiteNav` & `SectionTabs`)
 
-- Desktop collapsed rail clearly highlights the active route (`aria-current="page"`) rather than highlighting the dial category behind it.
+- Desktop collapsed rail clearly highlights the active route (`aria-current="page"`) rather than highlighting the dial category behind it; expanding overlays a translucent page scrim (`sn-scrim`) and surfaces orbital stepper buttons + drag hint whenever competitions sit off-arc.
 - Sticky top section tabs (`.sn-sections`) use frosted pitch glass and the signature curved `ArcMark` underline under the active tab.
-- Mobile bottom bar curves upward along a gentle arc with generous touch targets; opening the rotary wheel frames the centred competition label cleanly clear of inner orbital lines.
+- Mobile bottom bar keeps a balanced 4-tab + center-orb geometry (`Home, Teams` | `Orb` | `News, Leagues` off a competition; up to 4 primary tabs inside a competition) so thumb positions stay stable and generously sized. Opening the rotary wheel surfaces all competition sections above the arc, frames the centered competition label clear of orbital lines, and provides a dedicated `48×48px` bottom-center `×` close hub.
 
 ### Match Cards (`DigestMatches` & `MatchRow`)
 

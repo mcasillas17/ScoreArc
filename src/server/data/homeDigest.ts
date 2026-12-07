@@ -1,4 +1,4 @@
-import { mapConcurrent } from './mapConcurrent';
+import { mapConcurrent, type ConcurrencyPool } from './mapConcurrent';
 import { ReaderFailure } from './readerTransport';
 import type { Locale } from '@/i18n/config';
 import { type Competition, type CompetitionSeason, resolveSeason, supportsResource } from '@/server/data/competitions';
@@ -36,6 +36,7 @@ type Coverage = 'complete' | 'partial' | 'unavailable';
 function readSection<T, R>(
   source: DataStore, seasons: CompetitionSeason[], limit: number,
   read: (rc: CompetitionSeason) => Promise<T>, present: (rows: T[], coverage: Coverage) => R,
+  pool?: ConcurrencyPool,
 ) {
   const completed = new Map<CompetitionSeason, T>();
   function snapshot() {
@@ -49,24 +50,27 @@ function readSection<T, R>(
     } catch (error) {
       if (isReaderOperationStore(source) && error instanceof ReaderFailure && error.fallback) throw error;
     }
-  }).then(snapshot);
+  }, pool).then(snapshot);
   return { ready, snapshot };
 }
 
-export function loadDigestSports(ongoing: Competition[], now: Date, locale: Locale, store = dataStore) {
+export function loadDigestSports(ongoing: Competition[], now: Date, locale: Locale, store = dataStore, pool?: ConcurrencyPool) {
   const seasons = ongoing.map(comp => resolveSeason(comp.id)!);
   function read(source: DataStore) {
-    // Leave one read each for scorers and news so either section can stream
-    // while the two match-window workers are waiting for ESPN.
-    const matches = readSection(source, seasons.filter(rc => supportsResource(rc.season, 'scores')), 2, async rc => {
+    // When sharing a 4-slot pool with news, keep each section capped below 4 so
+    // matches, scorers and news all stream concurrently, while letting any
+    // remaining section absorb idle slots as soon as faster sections finish.
+    const matchLimit = pool ? 3 : 2;
+    const boardLimit = pool ? 2 : 1;
+    const matches = readSection(source, seasons.filter(rc => supportsResource(rc.season, 'scores')), matchLimit, async rc => {
       const competition = competitionLabel(rc.competition, rc.season.id, rc.season);
       return (await source.getLiveWindow(rc)).map(match => ({ competition, match }));
-    }, (rows, coverage) => ({ ...digestMatches(rows.flat(), now, locale), coverage }));
-    const boards = readSection(source, seasons.filter(rc => supportsResource(rc.season, 'leaders')), 1, async rc => ({
+    }, (rows, coverage) => ({ ...digestMatches(rows.flat(), now, locale), coverage }), pool);
+    const boards = readSection(source, seasons.filter(rc => supportsResource(rc.season, 'leaders')), boardLimit, async rc => ({
       competition: competitionLabel(rc.competition, rc.season.id),
       seasonLabel: rc.season.label,
       leaders: (await source.getLeaders(rc)).scorers.slice(0, SCORERS_PER_BOARD),
-    }), (rows, coverage) => ({ rows: rows.filter(row => row.leaders.length > 0), coverage }));
+    }), (rows, coverage) => ({ rows: rows.filter(row => row.leaders.length > 0), coverage }), pool);
     return { matches, boards };
   }
 
