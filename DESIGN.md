@@ -55,48 +55,48 @@ ScoreArc uses a disciplined dark pitch-green neutral foundation paired with stri
 ```yaml
 typography:
   display-page:
-    fontFamily: Geist
+    fontFamily: Instrument Sans
     fontSize: 32px
-    fontWeight: 800
+    fontWeight: 700
     lineHeight: 1.15
     letterSpacing: -0.03em
   headline-section:
-    fontFamily: Geist
+    fontFamily: Instrument Sans
     fontSize: 22px
     fontWeight: 700
     lineHeight: 1.25
     letterSpacing: -0.02em
   score-lead:
-    fontFamily: Geist
+    fontFamily: Instrument Sans
     fontSize: 28px
-    fontWeight: 800
+    fontWeight: 700
     lineHeight: 1.05
     letterSpacing: -0.02em
   body-md:
-    fontFamily: Geist
+    fontFamily: Instrument Sans
     fontSize: 15px
     fontWeight: 400
     lineHeight: 1.5
   body-sm:
-    fontFamily: Geist
+    fontFamily: Instrument Sans
     fontSize: 14px
     fontWeight: 500
     lineHeight: 1.45
   label-ui:
-    fontFamily: Geist
+    fontFamily: Instrument Sans
     fontSize: 12px
     fontWeight: 600
     lineHeight: 1.35
     letterSpacing: 0.02em
   label-micro:
-    fontFamily: Geist
+    fontFamily: Instrument Sans
     fontSize: 12px
     fontWeight: 700
     lineHeight: 1.3
     letterSpacing: 0.08em
 ```
 
-ScoreArc sets the entire interface in self-hosted **Geist** (`GeistVF.woff`, loaded via `next/font/local` under strict `font-src 'self'` CSP with system sans fallback). No third monospace font is needed for scores or tables:
+ScoreArc sets the entire interface in self-hosted **Instrument Sans** (variable WOFF2 `latin` + `latin-ext` subsets in `src/app/fonts/`, declared with `@font-face` in `src/app/globals.css` and served from `'self'` under the strict `font-src 'self' data:` CSP, with a system sans fallback). Instrument Sans spans weights `400–700`; heavier requests render at `700`. No third monospace font is needed for scores or tables:
 
 - **Tabular Numerals Everywhere**: Every score, live clock, rank, goal difference, points column, year timeline node, and box-score stat uses `font-variant-numeric: tabular-nums` so numbers align vertically and never jitter during live polling.
 - **Legibility Floor**: No functional UI label, table header, link, timestamp, or badge drops below `12px` (`0.75rem`) on desktop (`11px` absolute minimum only inside the dense 5-tab mobile bottom bar).
@@ -289,7 +289,7 @@ components:
 ## Do's and Don'ts
 
 - **Do** keep all color tokens centralized in `src/app/globals.css` `:root` and reserve `--gold` strictly for prizes, trophies, and qualification arcs.
-- **Do** set every numeric score, rank, clock, and table column in `tabular-nums` Geist at `>= 12px` readable contrast (`>= 4.5:1`).
+- **Do** set every numeric score, rank, clock, and table column in `tabular-nums` Instrument Sans at `>= 12px` readable contrast (`>= 4.5:1`).
 - **Do** use `overflow-x: clip` (never `overflow-x: hidden`) on `html, body` and card containers holding sticky dials.
 - **Do** gate custom club accent colors on true WCAG 2.1 contrast (`>= 4.5:1`) before applying them to text.
 - **Don't** dim functional text or table rows with `opacity: 0.5` — use `{colors.on-surface-variant}` so every row stays WCAG AA compliant.
