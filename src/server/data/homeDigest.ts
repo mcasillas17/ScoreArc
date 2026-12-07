@@ -111,6 +111,19 @@ function leadWithActive<R extends { competition: { id: string } }, B extends { r
   return { ...boards, rows: [...boards.rows].sort((a, b) => rankOf(a) - rankOf(b)) };
 }
 
+/** Where "+N more matches" leads. One competition's overflow opens that
+ *  competition's match list; overflow spanning several would hide all but one
+ *  of them behind a single competition's list, so it opens the competitions
+ *  index instead (the page adds the locale and the active category filter). */
+export const OVERFLOW_ACROSS_COMPETITIONS_HREF = '/competitions';
+
+function overflowHref(overflow: LiveEntry[], locale: Locale): string | null {
+  const first = overflow[0]?.competition;
+  if (!first) return null;
+  if (overflow.some((e) => e.competition.id !== first.id)) return OVERFLOW_ACROSS_COMPETITIONS_HREF;
+  return `/${locale}/c/${first.id}/${first.seasonId}/matches`;
+}
+
 function digestMatches(rows: LiveEntry[], now: Date, locale: Locale) {
   const entries = dedupeByMatch(rows);
   const buckets = prioritiseBy(entries, (e) => e.match, now);
@@ -129,9 +142,9 @@ function digestMatches(rows: LiveEntry[], now: Date, locale: Locale) {
   const headline = whatsOnHeadline(mode, shown.length, msToNext, locale);
   // `shown` is the head of `pool`, so the competitions on the cards come first.
   const active = [...new Set(pool.map((e) => e.competition.id))];
-  const overflowCount = pool.length - shown.length;
-  const next = pool[shown.length]?.competition;
-  const moreHref = next ? `/${locale}/c/${next.id}/${next.seasonId}/matches` : null;
+  const overflow = pool.slice(shown.length);
+  const overflowCount = overflow.length;
+  const moreHref = overflowHref(overflow, locale);
 
   return { headline, shown, active, overflowCount, moreHref };
 }

@@ -6,7 +6,7 @@ import { notFound } from 'next/navigation';
 import { isLocale } from '@/i18n/config';
 import { getTranslator } from '@/i18n/translate';
 import { inView, ongoingCompetitions, parseView, resolveSeason } from '@/server/data/competitions';
-import { loadDigestSports } from '@/server/data/homeDigest';
+import { loadDigestSports, OVERFLOW_ACROSS_COMPETITIONS_HREF } from '@/server/data/homeDigest';
 import { createConcurrencyPool } from '@/server/data/mapConcurrent';
 import { collectDatedStories } from '@/server/data/newsFeed';
 import CompetitionMark from '@/components/CompetitionMark';
@@ -72,7 +72,8 @@ export default async function Home({ params, searchParams }: HomeProps) {
             {matches.then(({ shown, overflowCount, moreHref, coverage }) => <>
               {coverage === 'partial' && <p className="dg-empty" role="status">{t('home.digest.partial')}</p>}
               {shown.length > 0 && <DigestMatches entries={shown} />}
-              {overflowCount > 0 && moreHref && <Link className="dg-more dg-more-matches" prefetch={false} href={moreHref}>
+              {overflowCount > 0 && moreHref && <Link className="dg-more dg-more-matches" prefetch={false}
+                href={moreHref === OVERFLOW_ACROSS_COMPETITIONS_HREF ? viewHref(locale, moreHref, view, search) : moreHref}>
                 {t('home.digest.moreMatches', overflowCount)}
               </Link>}
               {!shown.length && coverage === 'complete' && <p className="dg-empty">{t('home.digest.emptyMatches')}</p>}

@@ -259,7 +259,7 @@ describe('Home digest', () => {
       const seasonId = resolveSeason(SECOND)!.season.id;
       const link = moreLink(html);
       expect(link).toContain(`href="/en/c/${SECOND}/${seasonId}/matches"`);
-      expect(link).toContain('+2 more today');
+      expect(link).toContain('+2 more matches');
       expect(html.indexOf('data-match-id="sched5"')).toBeLessThan(html.indexOf('dg-more-matches'));
     });
 
@@ -269,7 +269,35 @@ describe('Home digest', () => {
       const html = await renderLocalized(await Home({ params: { locale: 'es' } }), 'es');
       const link = moreLink(html);
       expect(link).toContain(`href="/es/c/${FIRST}/${resolveSeason(FIRST)!.season.id}/matches"`);
-      expect(link).toContain('+1 más hoy');
+      expect(link).toContain('+1 partido más');
+    });
+
+    it('says "+1 more match" in the singular', async () => {
+      const scheduled = [1, 2, 3, 4, 5, 6].map((n) => match(`sched${n}`, n));
+      vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(byCompetition({ [FIRST]: scheduled }));
+      expect(moreLink(await renderLocalized(await Home({ params: { locale: 'en' } })))).toContain('+1 more match<');
+    });
+
+    it('links to the competitions index when the overflow spans competitions', async () => {
+      const scheduled = [1, 2, 3, 4, 5, 6, 7].map((n) => match(`sched${n}`, n));
+      vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(
+        byCompetition({ [FIRST]: scheduled.slice(0, 6), [SECOND]: scheduled.slice(6) }),
+      );
+      const html = await renderLocalized(await Home({ params: { locale: 'en' } }));
+      expect(matchIds(html)).toHaveLength(5);
+      const link = moreLink(html);
+      expect(link).toContain('href="/en/competitions"');
+      expect(link).toContain('+2 more matches');
+    });
+
+    it('keeps the category filter on the competitions index link', async () => {
+      const [a, b, c, d, e, f, g] = [1, 2, 3, 4, 5, 6, 7].map((n) => match(`sched${n}`, n));
+      vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(
+        byCompetition({ nwsl: [a, c, e, f], wsl: [b, d, g] }),
+      );
+      const html = await renderLocalized(await Home({ params: { locale: 'en' }, searchParams: { view: 'women' } }));
+      expect(matchIds(html)).toHaveLength(5);
+      expect(moreLink(html)).toContain('href="/en/competitions?view=women"');
     });
 
     it('shows no overflow link when every match fits', async () => {
@@ -286,7 +314,7 @@ describe('Home digest', () => {
       const html = await renderLocalized(await Home({ params: { locale: 'en' } }));
       expect(matchIds(html)).toHaveLength(6);
       expect(count(html, 'dg-card--lead')).toBe(2);
-      expect(moreLink(html)).toContain('+2 more today');
+      expect(moreLink(html)).toContain('+2 more matches');
     });
   });
 
