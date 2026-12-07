@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { COMPETITIONS, listCompetitions } from '@/server/data/competitions';
+import { COMPETITIONS, listCompetitions, type Competition } from '@/server/data/competitions';
 import { teamFollowHref, useTeamFollows } from '@/lib/teamFollows';
 import { trackEvent } from '@/lib/telemetry/client';
 import { useLocale, useTranslations } from '@/i18n/I18nProvider';
@@ -65,6 +65,20 @@ function isTyping(node: EventTarget | null): boolean {
 
 type Group = 'competitions' | 'teams' | 'search';
 
+/**
+ * A competition's emblem in a roundel ringed with its accent. Deliberately not
+ * its logo: a logo is an <img>, and the dialog can open on a cold cache — or
+ * list competitions the nav never rendered — so every logo would be a request
+ * made just for opening a menu. The emblem is text; it costs nothing.
+ */
+function emblemMark(competition: Competition) {
+  return (
+    <span className="qj-roundel" style={{ '--qj-ring': competition.accent.base } as React.CSSProperties}>
+      <CompetitionMark emblem={competition.emblem} name="" size={18} />
+    </span>
+  );
+}
+
 interface Result {
   id: string;
   group: Group;
@@ -102,9 +116,10 @@ export function QuickJumpTrigger() {
  *
  * Everything it lists is already on the client — the competition registry the
  * nav is built from and the follows kept in localStorage — so opening it, and
- * every keystroke after, makes no request. Results are `prefetch={false}` links
- * for the same reason: thirty visible links would otherwise prefetch thirty
- * routes the moment the dialog appeared.
+ * every keystroke after, makes no request. That rules out logo images (see
+ * emblemMark) and route prefetching: results are `prefetch={false}` links,
+ * because thirty visible links would otherwise prefetch thirty routes the
+ * moment the dialog appeared.
  */
 export default function QuickJump() {
   const locale = useLocale();
@@ -192,7 +207,7 @@ export default function QuickJump() {
       group: 'competitions',
       href: `/${locale}/c/${c.id}/${c.currentSeasonId}`,
       label: c.shortName,
-      mark: <CompetitionMark logo={c.logo} logoInvert={c.logoInvert} emblem={c.emblem} name="" size={22} />,
+      mark: emblemMark(c),
     }));
     const teams = ranked(follows, (team) => fold(team.name), tokens).map((team): Result => {
       const competition = COMPETITIONS[team.competitionId];
@@ -202,7 +217,7 @@ export default function QuickJump() {
         href: teamFollowHref(team, locale),
         label: team.name,
         meta: competition.shortName,
-        mark: <CompetitionMark logo={competition.logo} logoInvert={competition.logoInvert} emblem={competition.emblem} name="" size={22} />,
+        mark: emblemMark(competition),
       };
     });
     const search: Result[] = trimmed

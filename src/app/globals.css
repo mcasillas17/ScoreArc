@@ -866,6 +866,16 @@ a.sn-item:hover { color: var(--text); }
   justify-content: center;
   min-width: 32px;
 }
+.qj-roundel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 2px solid var(--qj-ring, var(--accent));
+  border-radius: 50%;
+  background: var(--surface-2);
+}
 .qj-label {
   min-width: 0;
   overflow-wrap: anywhere;

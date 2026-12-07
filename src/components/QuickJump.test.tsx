@@ -16,6 +16,9 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: nav.push }),
 }));
 vi.mock('@vercel/analytics', () => ({ track: vi.fn() }));
+// Observe Next's prefetch prop; a real Link would prefetch each visible route.
+vi.mock('next/link', () => ({ default: ({ prefetch, children, ...props }: React.ComponentProps<'a'> & { prefetch?: boolean }) =>
+  <a {...props} data-prefetch={String(prefetch)}>{children}</a> }));
 
 const america = { teamId: 'mex-america', competitionId: 'liga-mx', name: 'América' };
 
@@ -162,6 +165,21 @@ describe('QuickJump', () => {
     const team = within(dialog).getByRole('option', { name: /América/ });
     expect(team.getAttribute('href')).toBe('/es/c/liga-mx/2026-apertura/team/mex-america#performance');
     expect(optionNames().filter((name) => name.includes('América'))).toHaveLength(1);
+  });
+
+  it('renders no images and prefetches no routes, so opening it on a cold cache requests nothing', () => {
+    followTeam(america);
+    renderQuickJump();
+    press('/');
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getAllByRole('option').length).toBeGreaterThan(1);
+    expect(within(dialog).getByRole('option', { name: /América/ })).toBeTruthy();
+    expect(dialog.querySelectorAll('img')).toHaveLength(0);
+
+    fireEvent.change(within(dialog).getByRole('combobox'), { target: { value: 'liga' } });
+    expect(dialog.querySelectorAll('img')).toHaveLength(0);
+    // A link that prefetches its route on appearing is a request too.
+    for (const row of within(dialog).getAllByRole('option')) expect(row.getAttribute('data-prefetch')).toBe('false');
   });
 
   it('links a team query straight to the teams directory without fetching anything', () => {
