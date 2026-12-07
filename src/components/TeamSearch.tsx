@@ -2,7 +2,7 @@
 
 import { trackEvent } from '@/lib/telemetry/client';
 
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type FocusEvent, type PointerEvent } from 'react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from '@/i18n/I18nProvider';
 import { replacePathLocale } from '@/i18n/pathnames';
@@ -27,6 +27,15 @@ function fold(value: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
+}
+
+/** Whether keyboard focus, not a pointer click, put focus on `el`. */
+function focusIsVisible(el: Element): boolean {
+  try {
+    return el.matches(':focus-visible');
+  } catch {
+    return true; // an engine without :focus-visible: treat every focus as keyboard
+  }
 }
 
 /** The slice of a competition's config the chips and group headings need. */
@@ -57,9 +66,13 @@ export default function TeamSearch({
   const initialQuery = (Array.isArray(params.q) ? params.q[0] : params.q) ?? '';
   const [query, setQuery] = useState(initialQuery);
   const [compId, setCompId] = useState<string | null>(null);
-  // Hover/focus preview of a roundel's name: undefined is no preview, null is
+  // Hover and keyboard focus preview a roundel's name separately, because a
+  // click leaves the pointer on the roundel and a keypress leaves focus there:
+  // each keeps its preview until it leaves. undefined is no preview, null is
   // the "all competitions" roundel.
-  const [previewId, setPreviewId] = useState<string | null | undefined>(undefined);
+  const [hoverId, setHoverId] = useState<string | null | undefined>(undefined);
+  const [focusId, setFocusId] = useState<string | null | undefined>(undefined);
+  const previewId = hoverId !== undefined ? hoverId : focusId;
   const { teams: follows, notice } = useTeamFollows();
   const followedIds = useMemo(() => new Set(follows.map((entry) => entry.teamId)), [follows]);
 
@@ -138,10 +151,18 @@ export default function TeamSearch({
 
   function preview(id: string | null) {
     return {
-      onMouseEnter: () => setPreviewId(id),
-      onMouseLeave: () => setPreviewId(undefined),
-      onFocus: () => setPreviewId(id),
-      onBlur: () => setPreviewId(undefined),
+      // Touch has no hover: its emulated enter would outlive the tap and keep
+      // naming a roundel that was just deselected.
+      onPointerEnter: (event: PointerEvent<HTMLButtonElement>) => {
+        if (event.pointerType !== 'touch') setHoverId(id);
+      },
+      onPointerLeave: () => setHoverId(undefined),
+      // A pointer click focuses the button too; its preview must end when the
+      // pointer leaves, not wait for a blur.
+      onFocus: (event: FocusEvent<HTMLButtonElement>) => {
+        if (focusIsVisible(event.currentTarget)) setFocusId(id);
+      },
+      onBlur: () => setFocusId(undefined),
     };
   }
 
@@ -163,10 +184,7 @@ export default function TeamSearch({
             aria-pressed={compId === null}
             aria-label={t('teams.everyCompetition')}
             {...preview(null)}
-            onClick={() => {
-              setCompId(null);
-              setPreviewId(undefined);
-            }}
+            onClick={() => setCompId(null)}
           >
             <span className="ts-roundel-all">{t('teams.allFilter')}</span>
           </button>
@@ -181,9 +199,15 @@ export default function TeamSearch({
               {...preview(c.id)}
               onClick={(event) => {
                 setCompId(compId === c.id ? null : c.id);
-                setPreviewId(undefined);
-                // On a phone the row scrolls; keep the pick in view.
-                event.currentTarget.scrollIntoView?.({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+                // On a phone the row scrolls; keep the pick in view. Disabling
+                // CSS transitions does not stop a smooth scroll, so it is
+                // chosen here.
+                const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+                event.currentTarget.scrollIntoView?.({
+                  inline: 'center',
+                  block: 'nearest',
+                  behavior: reduceMotion ? 'auto' : 'smooth',
+                });
               }}
             >
               <CompetitionMark logo={c.logo} logoInvert={c.logoInvert} emblem={c.emblem} name="" size={22} />

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import TeamsPage from '@/app/[locale]/teams/page';
 import CompetitionTeamsPage from '@/app/[locale]/c/[comp]/[season]/teams/page';
@@ -136,40 +136,81 @@ it('shows a storage notice while browsing, not only while searching', async () =
   expect(screen.getByRole('status').textContent).toMatch(/could not be read/);
 });
 
-it('previews a competition name on hover and focus of its roundel and restores the selection on leave and blur', async () => {
+const arcName = () => document.querySelector('.ts-arc-name')!.textContent;
+
+it('previews a competition name on hover and keyboard focus of its roundel and restores the selection on leave and blur', async () => {
   render(await page({}));
-  const name = () => document.querySelector('.ts-arc-name')!.textContent;
   const ligaMx = screen.getByRole('button', { name: 'Liga MX' });
   const nwsl = screen.getByRole('button', { name: 'NWSL' });
-  expect(name()).toBe('All competitions');
-  fireEvent.mouseEnter(ligaMx);
-  expect(name()).toBe('Liga MX');
-  fireEvent.mouseLeave(ligaMx);
-  expect(name()).toBe('All competitions');
-  fireEvent.focus(nwsl);
-  expect(name()).toBe('NWSL');
-  fireEvent.blur(nwsl);
-  expect(name()).toBe('All competitions');
+  const all = screen.getByRole('button', { name: 'All competitions' });
+  expect(arcName()).toBe('All competitions');
+  fireEvent.pointerEnter(ligaMx, { pointerType: 'mouse' });
+  expect(arcName()).toBe('Liga MX');
+  fireEvent.pointerLeave(ligaMx, { pointerType: 'mouse' });
+  expect(arcName()).toBe('All competitions');
+  act(() => nwsl.focus());
+  expect(arcName()).toBe('NWSL');
+  act(() => nwsl.blur());
+  expect(arcName()).toBe('All competitions');
 
   fireEvent.click(ligaMx);
-  expect(name()).toBe('Liga MX');
-  fireEvent.mouseEnter(nwsl);
-  expect(name()).toBe('NWSL');
-  fireEvent.mouseLeave(nwsl);
-  expect(name()).toBe('Liga MX');
-  fireEvent.mouseEnter(screen.getByRole('button', { name: 'All competitions' }));
-  expect(name()).toBe('All competitions');
-  fireEvent.mouseLeave(screen.getByRole('button', { name: 'All competitions' }));
-  expect(name()).toBe('Liga MX');
+  expect(arcName()).toBe('Liga MX');
+  fireEvent.pointerEnter(nwsl, { pointerType: 'mouse' });
+  expect(arcName()).toBe('NWSL');
+  fireEvent.pointerLeave(nwsl, { pointerType: 'mouse' });
+  expect(arcName()).toBe('Liga MX');
+  fireEvent.pointerEnter(all, { pointerType: 'mouse' });
+  expect(arcName()).toBe('All competitions');
+  fireEvent.pointerLeave(all, { pointerType: 'mouse' });
+  expect(arcName()).toBe('Liga MX');
 });
 
-it('does not leave a stale preview behind after a roundel click clears the selection', async () => {
+it('keeps naming a keyboard-focused roundel after it is deselected, until focus leaves', async () => {
   render(await page({}));
-  const name = () => document.querySelector('.ts-arc-name')!.textContent;
   const ligaMx = screen.getByRole('button', { name: 'Liga MX' });
+  act(() => ligaMx.focus());
   fireEvent.click(ligaMx);
-  fireEvent.focus(ligaMx);
+  expect(ligaMx.getAttribute('aria-pressed')).toBe('true');
   fireEvent.click(ligaMx);
   expect(ligaMx.getAttribute('aria-pressed')).toBe('false');
-  expect(name()).toBe('All competitions');
+  expect(document.activeElement).toBe(ligaMx);
+  expect(arcName()).toBe('Liga MX');
+  act(() => ligaMx.blur());
+  expect(arcName()).toBe('All competitions');
+});
+
+it('keeps naming a hovered roundel after a click deselects it, even though the click focused it, until the pointer leaves', async () => {
+  render(await page({}));
+  const ligaMx = screen.getByRole('button', { name: 'Liga MX' });
+  // A pointer click focuses the button but is not :focus-visible.
+  vi.spyOn(ligaMx, 'matches').mockReturnValue(false);
+  fireEvent.pointerEnter(ligaMx, { pointerType: 'mouse' });
+  act(() => ligaMx.focus());
+  fireEvent.click(ligaMx);
+  fireEvent.click(ligaMx);
+  expect(ligaMx.getAttribute('aria-pressed')).toBe('false');
+  expect(document.activeElement).toBe(ligaMx);
+  expect(arcName()).toBe('Liga MX');
+  fireEvent.pointerLeave(ligaMx, { pointerType: 'mouse' });
+  expect(arcName()).toBe('All competitions');
+});
+
+it('does not preview from the hover a touch tap emulates', async () => {
+  render(await page({}));
+  const ligaMx = screen.getByRole('button', { name: 'Liga MX' });
+  fireEvent.pointerEnter(ligaMx, { pointerType: 'touch' });
+  fireEvent.click(ligaMx);
+  fireEvent.click(ligaMx);
+  expect(ligaMx.getAttribute('aria-pressed')).toBe('false');
+  expect(arcName()).toBe('All competitions');
+});
+
+it.each([[true, 'auto'], [false, 'smooth']])('scrolls a picked roundel into view with reduced motion %s as %s', async (reduce, behavior) => {
+  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: reduce })));
+  render(await page({}));
+  const ligaMx = screen.getByRole('button', { name: 'Liga MX' });
+  const scrollIntoView = vi.fn();
+  ligaMx.scrollIntoView = scrollIntoView;
+  fireEvent.click(ligaMx);
+  expect(scrollIntoView).toHaveBeenCalledWith({ inline: 'center', block: 'nearest', behavior });
 });

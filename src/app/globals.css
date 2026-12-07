@@ -4693,6 +4693,8 @@ div.mc-match, div.mw-row { cursor: default; }
   letter-spacing: -0.01em;
   color: var(--text);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* Twelve roundels do not fit a phone at a touchable size, so the row scrolls
    flat there; the phone's own nav already carries the dial. */
