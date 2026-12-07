@@ -173,3 +173,38 @@ describe('bracket disc reduced motion', () => {
     expect([...animated, 'bracket-disc--focused'].filter((d) => !stopped.has(d))).toEqual([]);
   });
 });
+
+describe('team performance tap targets', () => {
+  const TAP_TARGET = 44;
+  const PHONE = 360;
+  const px = (value: string | undefined) => Number(value?.match(/^(\d+(?:\.\d+)?)px$/)?.[1] ?? 0);
+
+  // The box a control is guaranteed: the larger of its size and its minimum.
+  function guaranteed(classNames: string[], axis: 'width' | 'height'): number {
+    return Math.max(
+      px(cascadeSimpleClassProperty(classNames, axis, PHONE)),
+      px(cascadeSimpleClassProperty(classNames, `min-${axis}`, PHONE)),
+    );
+  }
+
+  it.each([
+    ['form chip', 'width', ['tm-chip', 'tp-form-button']],
+    ['form chip', 'height', ['tm-chip', 'tp-form-button']],
+    ['next-match chip', 'width', ['tm-chip', 'tp-form-button', 'tp-next-chip']],
+    ['next-match chip', 'height', ['tm-chip', 'tp-form-button', 'tp-next-chip']],
+    ['next-match link', 'height', ['tp-next']],
+    ['retry button', 'width', ['tp-retry']],
+    ['retry button', 'height', ['tp-retry']],
+  ] as const)('keeps the %s at least 44px in %s', (_name, axis, classNames) => {
+    expect(guaranteed([...classNames], axis)).toBeGreaterThanOrEqual(TAP_TARGET);
+  });
+
+  it('fits five chips and the next-match chip in a 360px phone column, and wraps below it', () => {
+    const gap = px(selectorProperty('.tm-form', 'gap', PHONE));
+    const row = 5 * guaranteed(['tm-chip', 'tp-form-button'], 'width')
+      + guaranteed(['tm-chip', 'tp-form-button', 'tp-next-chip'], 'width')
+      + 5 * gap;
+    expect(row).toBeLessThanOrEqual(PHONE - 40);
+    expect(selectorProperty('.tp .tm-form', 'flex-wrap', PHONE)).toBe('wrap');
+  });
+});
