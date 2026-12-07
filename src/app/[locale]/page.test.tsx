@@ -463,6 +463,24 @@ describe('Home digest', () => {
       expect(count(html, 'class="dg-pick" aria-pressed="true"')).toBe(1);
     });
 
+    // The card opens on its first board, so the competition playing now has to
+    // lead; idle competitions keep registry order behind it.
+    it('orders scorer boards with competitions playing today ahead of idle ones', async () => {
+      const [first, second] = [FIRST, SECOND].map((id) => getCompetition(id)!);
+      vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(
+        byCompetition({ [SECOND]: [match('second-live', 0, 'live')] }),
+      );
+      vi.spyOn(dataStore, 'getLeaders').mockImplementation(async (rc: CompetitionSeason) =>
+        [FIRST, SECOND].includes(rc.competition.id)
+          ? { scorers: [leader(1, `Scorer ${rc.competition.id}`)], assists: [] }
+          : { scorers: [], assists: [] },
+      );
+      const html = await renderLocalized(await Home({ params: { locale: 'en' } }));
+      expect(html.match(/<span class="dg-bname">([^<]*)<\/span>/)?.[1]).toBe(second.shortName);
+      expect(html).toContain(`Scorer ${SECOND}`);
+      expect(html.indexOf(`title="${second.name}"`)).toBeLessThan(html.indexOf(`title="${first.name}"`));
+    });
+
     // A board saying only "WORLD CUP" beside in-progress league boards gives
     // the reader nothing to tell a concluded tournament from a live race.
     it('names the season each board is for', async () => {

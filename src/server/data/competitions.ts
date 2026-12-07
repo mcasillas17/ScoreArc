@@ -280,6 +280,7 @@ export const COMPETITIONS: Record<string, Competition> = {
       '2026': {
         id: '2026',
         label: '2026',
+        concluded: true,
         sections: ['bracket', 'standings', 'scores', 'news'],
         format: { hasBracket: true, hasGroups: true, hasThirdPlaceRace: false },
         computedTables: {

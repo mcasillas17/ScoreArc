@@ -76,7 +76,11 @@ export function loadDigestSports(ongoing: Competition[], now: Date, locale: Loca
 
   if (!isSelectedDataStore(store)) {
     const { matches, boards } = read(store);
-    return { matches: matches.ready, boards: boards.ready };
+    return {
+      matches: matches.ready,
+      boards: Promise.all([boards.ready, matches.ready.catch(() => undefined)])
+        .then(([b, m]) => leadWithActive(b, m?.active ?? [])),
+    };
   }
   // Keep only the current attempt's observations. On deadline an unfinished
   // window or leaderboard cannot erase rows already received on that source.
@@ -85,12 +89,21 @@ export function loadDigestSports(ongoing: Competition[], now: Date, locale: Loca
     current = read(source);
     return Promise.all([current.matches.ready, current.boards.ready] as const);
   }, undefined, 3); // News streams independently on the fourth wire slot.
-  return {
-    matches: attempt.then(([matches]) => matches, () => current?.matches.snapshot()
-      ?? { ...digestMatches([], now, locale), coverage: 'unavailable' as const }),
-    boards: attempt.then(([, boards]) => boards, () => current?.boards.snapshot()
-      ?? { rows: [], coverage: 'unavailable' as const }),
-  };
+  const matches = attempt.then(([matches]) => matches, () => current?.matches.snapshot()
+    ?? { ...digestMatches([], now, locale), coverage: 'unavailable' as const });
+  const boards = attempt.then(([, boards]) => boards, () => current?.boards.snapshot()
+    ?? { rows: [], coverage: 'unavailable' as const });
+  return { matches, boards: Promise.all([boards, matches]).then(([b, m]) => leadWithActive(b, m.active)) };
+}
+
+/** The scorer card opens on its first board, so the competitions with a match
+ *  in the digest's pool lead it. Quiet competitions follow in registry order —
+ *  the sort is stable and they share a rank. The order is only known once the
+ *  matches have settled, so the scorers settle after them rather than racing. */
+function leadWithActive<R extends { competition: { id: string } }, B extends { rows: R[] }>(boards: B, active: string[]): B {
+  const rank = new Map(active.map((id, i) => [id, i]));
+  const rankOf = (row: R) => rank.get(row.competition.id) ?? active.length;
+  return { ...boards, rows: [...boards.rows].sort((a, b) => rankOf(a) - rankOf(b)) };
 }
 
 function digestMatches(rows: LiveEntry[], now: Date, locale: Locale) {
@@ -107,6 +120,8 @@ function digestMatches(rows: LiveEntry[], now: Date, locale: Locale) {
   const shown = pool.slice(0, WHATS_ON_SHOWN);
   // The count the heading quotes is the number of cards below it.
   const headline = whatsOnHeadline(mode, shown.length, msToNext, locale);
+  // `shown` is the head of `pool`, so the competitions on the cards come first.
+  const active = [...new Set(pool.map((e) => e.competition.id))];
 
-  return { headline, shown };
+  return { headline, shown, active };
 }

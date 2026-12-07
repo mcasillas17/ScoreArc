@@ -15,8 +15,13 @@ describe('competition registry', () => {
   it('keeps candidate definitions hidden', () => {
     const allDefinitions = listCompetitionDefinitions();
     expect([allDefinitions.length, new Set(allDefinitions.map(c => c.espnSlug)).size]).toEqual([57, 57]);
-    expect(ongoingCompetitions().map(c => c.id)).toEqual(['leagues-cup', 'nations-league', 'uefa-nations-league', 'premier-league', 'laliga', 'serie-a', 'bundesliga', 'ligue-1', 'super-league-greece', 'mls', 'liga-mx', 'wsl', 'nwsl', 'liga-mx-femenil']);
+    expect(ongoingCompetitions().map(c => c.id)).toEqual(['nations-league', 'uefa-nations-league', 'premier-league', 'laliga', 'serie-a', 'bundesliga', 'ligue-1', 'super-league-greece', 'mls', 'liga-mx', 'wsl', 'nwsl', 'liga-mx-femenil']);
     expect(listCompetitions().map(c => c.id)).toEqual(['world-cup', 'leagues-cup', 'nations-league', 'uefa-nations-league', 'premier-league', 'laliga', 'serie-a', 'bundesliga', 'ligue-1', 'super-league-greece', 'mls', 'liga-mx', 'wsl', 'nwsl', 'liga-mx-femenil']);
+  });
+  it('retires the concluded Leagues Cup from the home universe but keeps its pages browsable', () => {
+    expect(ongoingCompetitions().map(c => c.id)).not.toContain('leagues-cup');
+    expect(listCompetitions().map(c => c.id)).toContain('leagues-cup');
+    expect(resolveSeason('leagues-cup', '2026')?.season.concluded).toBe(true);
   });
   it('keeps 1998 matches and standings available without publishing squad or player routes', () => {
     expect(resolveResource('world-cup', '1998', 'players')).toBeUndefined();
