@@ -9,18 +9,19 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
 	postgrescontainer "github.com/testcontainers/testcontainers-go/modules/postgres"
+
+	"github.com/mcasillas17/scorearc-backend/shared/pgtest"
 )
 
 func TestMigrationsRoundTrip(t *testing.T) {
 	ctx := context.Background()
-	container, err := postgrescontainer.Run(
-		ctx,
-		"postgres:16-alpine",
+	opts := append([]testcontainers.ContainerCustomizer{
 		postgrescontainer.WithDatabase("scorearc_migrations"),
 		postgrescontainer.WithUsername("scorearc_admin"),
 		postgrescontainer.WithPassword("scorearc_admin"),
 		postgrescontainer.BasicWaitStrategies(),
-	)
+	}, pgtest.FastOptions()...)
+	container, err := postgrescontainer.Run(ctx, "postgres:16-alpine", opts...)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}

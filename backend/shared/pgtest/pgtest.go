@@ -20,8 +20,19 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 )
+
+// FastOptions configures a disposable test Postgres container to keep PGDATA in
+// tmpfs and disable crash-recovery durability settings that add disk latency
+// without changing SQL semantics, transactions, locks, or privilege checks.
+func FastOptions() []testcontainers.ContainerCustomizer {
+	return []testcontainers.ContainerCustomizer{
+		testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql/data": "rw"}),
+		testcontainers.WithCmdArgs("-c", "synchronous_commit=off", "-c", "full_page_writes=off"),
+	}
+}
 
 const template = "scorearc_template"
 
@@ -84,12 +95,13 @@ func dsnFor(database string) string {
 // setup starts the container and builds the template. The container is not
 // terminated here: testcontainers' reaper removes it when the test binary exits.
 func setup(ctx context.Context) error {
-	container, err := postgres.Run(ctx, "postgres:16-alpine",
+	opts := append([]testcontainers.ContainerCustomizer{
 		postgres.WithDatabase("postgres"),
 		postgres.WithUsername("postgres"),
 		postgres.WithPassword("postgres"),
 		postgres.BasicWaitStrategies(),
-	)
+	}, FastOptions()...)
+	container, err := postgres.Run(ctx, "postgres:16-alpine", opts...)
 	if err != nil {
 		return fmt.Errorf("start postgres: %w", err)
 	}

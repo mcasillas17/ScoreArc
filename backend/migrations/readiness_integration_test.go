@@ -3,65 +3,28 @@ package migrations
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
-	"sort"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/modules/postgres"
-	"github.com/testcontainers/testcontainers-go/wait"
-)
 
-// golangMigrateLedger is the DDL golang-migrate runs when it opens a database,
-// BEFORE applying 0001. Creating it first matters: role access to it then comes
-// only from 0001's GRANT ... ON ALL TABLES (default privileges never apply), as
-// in production, and these tests exercise exactly that.
-const golangMigrateLedger = `CREATE TABLE IF NOT EXISTS schema_migrations (version bigint NOT NULL PRIMARY KEY, dirty boolean NOT NULL)`
+	"github.com/mcasillas17/scorearc-backend/shared/pgtest"
+)
 
 const syncProbe = `SELECT s.observed_at, p.succeeded_at FROM match_sync_status s CROSS JOIN match_poll_status p WHERE false`
 
-func startPostgres(t *testing.T) (string, *pgxpool.Pool) {
+// startMigratedPostgres returns a fresh migrated database copied from pgtest's
+// template (which creates schema_migrations before 0001, matching golang-migrate).
+func startMigratedPostgres(t *testing.T) (string, *pgxpool.Pool) {
 	t.Helper()
 	ctx := context.Background()
-	container, err := postgres.Run(ctx, "postgres:16-alpine",
-		postgres.WithDatabase("readiness"), postgres.WithUsername("owner"), postgres.WithPassword("owner"),
-		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
-			WithOccurrence(2).WithStartupTimeout(time.Minute)))
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	testcontainers.CleanupContainer(t, container)
-	dsn, err := container.ConnectionString(ctx, "sslmode=disable")
-	if err != nil {
-		t.Fatal(err)
-	}
+	dsn := pgtest.New(t)
 	owner, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(owner.Close)
 	return dsn, owner
-}
-
-func applyAll(t *testing.T, owner *pgxpool.Pool) {
-	t.Helper()
-	files, err := filepath.Glob("*.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sort.Strings(files)
-	for _, file := range files {
-		raw, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := owner.Exec(context.Background(), string(raw)); err != nil {
-			t.Fatalf("apply %s: %v", file, err)
-		}
-	}
 }
 
 func loginAs(t *testing.T, owner *pgxpool.Pool, dsn, user, group string) *pgxpool.Pool {
@@ -86,7 +49,7 @@ func loginAs(t *testing.T, owner *pgxpool.Pool, dsn, user, group string) *pgxpoo
 // Every row of the failure matrix, against a real database and the real
 // least-privilege roles — never the owner, who bypasses the grants under test.
 func TestCheckReadyAgainstPostgresAsApplicationRoles(t *testing.T) {
-	dsn, owner := startPostgres(t)
+	dsn, owner := startMigratedPostgres(t)
 	ctx := context.Background()
 	head, err := Latest()
 	if err != nil {
@@ -98,8 +61,6 @@ func TestCheckReadyAgainstPostgresAsApplicationRoles(t *testing.T) {
 			t.Fatalf("%s: %v", sql, err)
 		}
 	}
-	exec(t, golangMigrateLedger)
-	applyAll(t, owner)
 	setLedger := func(t *testing.T, version int, dirty bool) {
 		exec(t, `DELETE FROM schema_migrations`)
 		exec(t, `INSERT INTO schema_migrations (version, dirty) VALUES ($1, $2)`, version, dirty)
@@ -226,12 +187,8 @@ func TestCheckReadyAgainstPostgresAsApplicationRoles(t *testing.T) {
 // gives the ingester INSERT/UPDATE on the ledger: pre-existing, outside this
 // check, and recorded as follow-up in docs/backend/RELEASES.md.
 func TestApplicationRolesCanReadTheLedgerWithoutExtraGrants(t *testing.T) {
-	_, owner := startPostgres(t)
+	_, owner := startMigratedPostgres(t)
 	ctx := context.Background()
-	if _, err := owner.Exec(ctx, golangMigrateLedger); err != nil {
-		t.Fatal(err)
-	}
-	applyAll(t, owner)
 	var readerSelect, ingesterSelect, readerWrite bool
 	if err := owner.QueryRow(ctx, `SELECT
 		has_table_privilege('scorearc_reader', 'schema_migrations', 'SELECT'),
