@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { COMPETITIONS } from '@/server/data/competitions';
@@ -361,6 +361,41 @@ describe('bracket resolved on load', () => {
     expect(screen.queryByRole('button', { name: 'Replay rounds' })).toBeNull();
   });
 
+  it('stops a running replay when switched to predict mode or when reduced motion turns on', () => {
+    const listeners: Array<() => void> = [];
+    const mq = {
+      matches: false,
+      addEventListener: (_: string, fn: () => void) => { listeners.push(fn); },
+      removeEventListener: (_: string, fn: () => void) => {
+        const i = listeners.indexOf(fn);
+        if (i >= 0) listeners.splice(i, 1);
+      },
+    };
+    vi.stubGlobal('matchMedia', vi.fn(() => mq));
+    vi.useFakeTimers();
+
+    const { container, rerender } = render(radial());
+    fireEvent.click(screen.getByRole('button', { name: 'Replay rounds' }));
+    expect(vi.getTimerCount()).toBe(1);
+    expect(container.querySelector('.champ-crown')).toBeNull();
+
+    rerender(radial({ mode: 'predict' }));
+    expect(vi.getTimerCount()).toBe(0);
+    expect(screen.queryByRole('button', { name: 'Skip' })).toBeNull();
+
+    rerender(radial({ mode: 'live' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Replay rounds' }));
+    expect(vi.getTimerCount()).toBe(1);
+
+    act(() => {
+      mq.matches = true;
+      for (const fn of [...listeners]) fn();
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(container.querySelector('.champ-crown')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Replay rounds' })).toBeNull();
+  });
+
   it('localizes the replay control', () => {
     motion(false);
     render(<I18nProvider locale="es"><RadialBracket
@@ -379,7 +414,7 @@ describe('bracket resolved on load', () => {
       motion(false);
       vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
       const { container } = render(radial({ rounds }));
-      const disc = screen.getByRole('button', { name: 'Team h0' });
+      const disc = screen.getByRole('button', { name: 'Team h0 · Quarterfinals — Open match details' });
       expect(disc.getAttribute('tabindex')).toBe('0');
       expect(pill(container)).toBeNull();
 
@@ -455,17 +490,17 @@ describe('bracket resolved on load', () => {
     it("highlights only the hovered team's journey and dims everyone else", () => {
       motion(false);
       const { container } = render(radial());
-      const outer = screen.getAllByRole('button', { name: 'México' })[0];
+      const outer = screen.getByRole('button', { name: 'México · Champions — Open match details' });
       expect(container.querySelector('.bracket-journey')).toBeNull();
 
       fireEvent.mouseEnter(outer);
-      expect(pill(container)?.textContent).toBe('México · CHAMPIONS');
+      expect(pill(container)?.textContent).toBe('México · Champions');
       // Quarterfinal -> semifinal -> final: two elbows, each drawn glow + crisp.
       expect(container.querySelectorAll('.bracket-journey path')).toHaveLength(4);
       expect(container.querySelectorAll('.bracket-disc--focused').length).toBeGreaterThan(0);
       const dimmed = Array.from(container.querySelectorAll('.bracket-disc--dimmed'));
       expect(dimmed.length).toBeGreaterThan(0);
-      expect(dimmed.every((el) => el.getAttribute('aria-label') !== 'México')).toBe(true);
+      expect(dimmed.every((el) => !el.getAttribute('aria-label')?.startsWith('México'))).toBe(true);
 
       fireEvent.mouseLeave(outer);
       expect(container.querySelector('.bracket-journey')).toBeNull();
@@ -473,10 +508,32 @@ describe('bracket resolved on load', () => {
       expect(container.querySelectorAll('.bracket-disc--focused')).toHaveLength(0);
     });
 
+    it('opens the deepest match a team reached when clicking its outer disc', () => {
+      motion(false);
+      const fetchSpy = vi.fn(() => new Promise(() => {}));
+      vi.stubGlobal('fetch', fetchSpy);
+      render(radial());
+
+      // México won QF -> SF -> Final, so clicking its outer disc opens the Final (f0).
+      fireEvent.click(screen.getByRole('button', { name: 'México · Champions — Open match details' }));
+      expect(fetchSpy).toHaveBeenLastCalledWith(
+        expect.stringContaining('/api/leagues-cup/2026/match/f0?'),
+        expect.anything(),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Close match details' }));
+
+      // Brasil was eliminated in the semifinal, so clicking its outer disc opens its SF match (s0).
+      fireEvent.click(screen.getByRole('button', { name: 'Brasil · Semifinals — Open match details' }));
+      expect(fetchSpy).toHaveBeenLastCalledWith(
+        expect.stringContaining('/api/leagues-cup/2026/match/s0?'),
+        expect.anything(),
+      );
+    });
+
     it('reports a knocked-out team by the last round it reached', () => {
       motion(false);
       const { container } = render(radial());
-      fireEvent.mouseEnter(screen.getAllByRole('button', { name: 'Brasil' })[0]);
+      fireEvent.mouseEnter(screen.getByRole('button', { name: 'Brasil · Semifinals — Open match details' }));
       expect(pill(container)?.textContent).toBe('Brasil · Semifinals');
     });
 
@@ -494,6 +551,16 @@ describe('bracket resolved on load', () => {
       /></I18nProvider>);
       expect(Array.from(es.querySelectorAll('.bracket-round-label')).map((el) => el.textContent))
         .toEqual(['4tos', 'Semi', 'Final']);
+      expect(within(es).getByRole('button', { name: 'México · Campeones — Ver detalles del partido' })).toBeTruthy();
+
+      cleanup();
+      const wcSeason = COMPETITIONS['world-cup'].seasons[COMPETITIONS['world-cup'].currentSeasonId];
+      const { container: wcEs } = render(<I18nProvider locale="es"><RadialBracket
+        rounds={[]} apiBase="/api/world-cup/2026" teamStyle="flag" emblem={COMPETITIONS['world-cup'].emblem}
+        shape={bracketShapeFor(wcSeason)}
+      /></I18nProvider>);
+      expect(Array.from(wcEs.querySelectorAll('.bracket-round-label')).map((el) => el.textContent))
+        .toEqual(['16vos', '8vos', '4tos', 'Semi', 'Final']);
     });
 
     it('lays the markers over the frame on the vertical axis, outside the SVG', () => {

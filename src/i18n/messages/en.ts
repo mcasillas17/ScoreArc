@@ -341,6 +341,7 @@ export const en = {
   'bracket.buildYours': 'Build your bracket',
   'bracket.advanceHint': 'Tap a team to send them through',
   'bracket.interactHint': 'Select any team or match dot for scores and details',
+  'bracket.outerTeamLabel': (team: string, round: string) => `${team} · ${round} — Open match details`,
   'bracket.share': 'Share',
   'bracket.reset': 'Reset',
   'bracket.shareOnX': 'Share on X',
@@ -367,6 +368,8 @@ export const en = {
       : `Building my ${competition} ${season} bracket on ScoreArc ⚽ — make yours: ${url}`,
   'champion.world': 'WORLD CHAMPIONS',
   'champion.competition': 'CHAMPIONS',
+  'champion.worldLabel': 'World champions',
+  'champion.competitionLabel': 'Champions',
   'meta.predictedChampion.title': (competition: string, champion: string) =>
     `My ${competition} champion: ${champion} 🏆`,
   'meta.predictedChampion.description': (competition: string, champion: string) =>

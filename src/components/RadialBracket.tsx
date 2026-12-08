@@ -217,6 +217,7 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
   const roundLabels = shape.knockoutRounds.map((slug) => t(roundLabelKey(slug))).join(', ');
   const bracketLabel = t('bracket.diagramLabel', roundLabels);
   const championTitle = t(championTitleKey);
+  const championLabel = t(championTitleKey === 'champion.world' ? 'champion.worldLabel' : 'champion.competitionLabel');
   const geom = shape.ringGeometry;
   const rings = buildRings(rounds, shape, picks, mode);
 
@@ -330,11 +331,14 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
       }
     }
   }
-  const focusRound = focusJourney
-    ? champNode?.team.id === focusId
-      ? championTitle
-      : t(roundLabelKey(shape.knockoutRounds[Math.min(focusJourney.positions.length - 1, simRound)]))
-    : null;
+  const reachedLabel = (teamId: string): string | null => {
+    const j = journeyByTeam.get(teamId);
+    if (!j) return null;
+    return champNode?.team.id === teamId
+      ? championLabel
+      : t(roundLabelKey(shape.knockoutRounds[Math.min(j.positions.length - 1, simRound)]));
+  };
+  const focusRound = focusId ? reachedLabel(focusId) : null;
 
   // Radar-ping cues use the client clock ("is this match today?"), so they only
   // render after mount to avoid an SSR/hydration mismatch.
@@ -829,6 +833,11 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
           const cj = journeyByTeam.get(node.team.id);
           const crestGreyed =
             !!cj && cj.eliminatedAtDepth != null && simRound > cj.eliminatedAtDepth;
+          const tieLabel = tieControls && node.match
+            ? `${node.team.name} · ${t(roundLabelKey(node.match.round))} · ${t('bracket.liguillaOpenTie', node.match.home.name, node.match.away.name)}`
+            : undefined;
+          const liveReached = !tieControls && outerMatch.has(node.team.id) ? reachedLabel(node.team.id) : null;
+          const outerLabel = tieLabel ?? (liveReached ? t('bracket.outerTeamLabel', node.team.name, liveReached) : undefined);
           return (
             <OuterTeam
               key={`outer-${node.index}`}
@@ -837,7 +846,8 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
               mode={mode}
               clickable={node.clickable}
               viewable={(!!tieControls && !!node.match && !node.team.placeholder) || outerMatch.has(node.team.id)}
-              label={tieControls && node.match ? `${node.team.name} · ${t(roundLabelKey(node.match.round))} · ${t('bracket.liguillaOpenTie', node.match.home.name, node.match.away.name)}` : undefined}
+              label={outerLabel}
+              wideHitTarget={Boolean(tieLabel)}
               // R32 badges start colored; losers grey once round 1 has played.
               greyed={node.eliminated && simRound >= 1}
               crestGreyed={crestGreyed}
@@ -1011,15 +1021,17 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
 
       {outerMatch.size > 0 && <p className="bracket-hint">{t('bracket.interactHint')}</p>}
 
-      {replayAvailable && (
+      {mode === 'live' && maxDepth > 0 && (
         <div className="bracket-replay-bar">
-          <button
-            type="button"
-            className="bracket-replay-btn"
-            onClick={replaying ? skipReplay : () => setReplayRound(0)}
-          >
-            {t(replaying ? 'bracket.skipReplay' : 'bracket.replay')}
-          </button>
+          {replayAvailable && (
+            <button
+              type="button"
+              className="bracket-replay-btn"
+              onClick={replaying ? skipReplay : () => setReplayRound(0)}
+            >
+              {t(replaying ? 'bracket.skipReplay' : 'bracket.replay')}
+            </button>
+          )}
         </div>
       )}
 
@@ -1132,6 +1144,7 @@ function OuterTeam({
   clickable,
   viewable,
   label,
+  wideHitTarget,
   greyed,
   crestGreyed,
   focused,
@@ -1146,6 +1159,7 @@ function OuterTeam({
   clickable: boolean;
   viewable: boolean;
   label?: string;
+  wideHitTarget?: boolean;
   greyed: boolean;
   crestGreyed: boolean;
   /** This team's route is being previewed (hovered / focused). */
@@ -1185,7 +1199,7 @@ function OuterTeam({
       tabIndex={interactive ? 0 : undefined}
       role={interactive ? 'button' : 'img'}
     >
-      {label && <circle cx={node.x} cy={node.y} r={node.discR} fill="transparent" stroke="transparent" strokeWidth={24} vectorEffect="non-scaling-stroke" />}
+      {wideHitTarget && <circle cx={node.x} cy={node.y} r={node.discR} fill="transparent" stroke="transparent" strokeWidth={24} vectorEffect="non-scaling-stroke" />}
       {teamStyle === 'crest' ? (
         /* Club style: single crest disc — meet fit on a light background */
         (() => {

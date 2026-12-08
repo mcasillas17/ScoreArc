@@ -1077,6 +1077,7 @@ a.sn-item:hover { color: var(--text); }
 .bracket-replay-bar {
   display: flex;
   justify-content: center;
+  min-height: 36px;
   margin-top: 8px;
 }
 .bracket-replay-btn {
@@ -1102,7 +1103,11 @@ a.sn-item:hover { color: var(--text); }
   outline-offset: 2px;
 }
 @media (max-width: 640px) {
+  .bracket-replay-bar,
   .bracket-replay-btn { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bracket-replay-bar { display: none; }
 }
 
 /* Pinch/drag zoom wrapper for the bracket */
@@ -5536,7 +5541,7 @@ div.mc-match, div.mw-row { cursor: default; }
 @media (pointer: coarse) {
   .liguilla-bracket .bracket-mode, .liguilla-card input { min-height: 44px; }
   /* Touch tablets are wider than the 640px phone bump on the replay button. */
-  .dg-pick, .dg-pick-more, .bracket-replay-btn { min-height: 44px; }
+  .dg-pick, .dg-pick-more, .bracket-replay-bar, .bracket-replay-btn { min-height: 44px; }
 }
 
 @media (forced-colors: active) {
