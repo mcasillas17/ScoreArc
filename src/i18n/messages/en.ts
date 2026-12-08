@@ -1,16 +1,4 @@
-function ordinal(rank: number): string {
-  const modulo100 = rank % 100;
-  const suffix = modulo100 >= 11 && modulo100 <= 13
-    ? 'th'
-    : rank % 10 === 1
-      ? 'st'
-      : rank % 10 === 2
-        ? 'nd'
-        : rank % 10 === 3
-          ? 'rd'
-          : 'th';
-  return `${rank}${suffix}`;
-}
+import { formatEnglishStandingIn } from '@/lib/englishStanding';
 
 export const en = {
   'common.loading': 'Loading…',
@@ -110,7 +98,7 @@ export const en = {
   'team.record': 'Record',
   'team.recordWdl': (w: string, d: string, l: string) => `${w}W · ${d}D · ${l}L`,
   'team.pointsAbbreviation': 'pts',
-  'team.standingIn': (rank: number, competition: string) => `${ordinal(rank)} in ${competition}`,
+  'team.standingIn': formatEnglishStandingIn,
   'squad.player': 'Player',
   'squad.positionAbbreviation': 'Pos',
   'squad.position': 'Position',

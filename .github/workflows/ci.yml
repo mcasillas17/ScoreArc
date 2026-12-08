@@ -96,9 +96,17 @@ jobs:
       - name: Typecheck frontend
         if: steps.plan.outputs.run_frontend == 'true'
         run: npx tsc --noEmit
+      - name: Cache ESLint results
+        if: steps.plan.outputs.run_frontend == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .eslintcache
+          key: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.mjs', 'package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            eslint-${{ runner.os }}-${{ hashFiles('eslint.config.mjs', 'package-lock.json') }}-
       - name: Lint frontend
         if: steps.plan.outputs.run_frontend == 'true'
-        run: npm run lint
+        run: npm run lint -- --cache --cache-strategy content
       - name: Build frontend
         if: steps.plan.outputs.run_frontend == 'true'
         run: npm run build
@@ -111,17 +119,23 @@ jobs:
         if: steps.plan.outputs.run_backend == 'true'
         env:
           DIRECT_DSN: postgres://postgres:postgres@localhost:5432/scorearc?sslmode=disable
+          POSTGRES_IMAGE: postgres:16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf
         run: |
+          docker pull --quiet "$POSTGRES_IMAGE"
+          # Tag the pinned image so Go testcontainers reuses it without a second pull.
+          docker tag "$POSTGRES_IMAGE" postgres:16-alpine
           docker run -d --name scorearc-postgres \
             -e POSTGRES_DB=scorearc \
             -e POSTGRES_PASSWORD=postgres \
             -p 127.0.0.1:5432:5432 \
-            postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-          for _ in $(seq 1 60); do
+            --tmpfs /var/lib/postgresql/data:rw \
+            "$POSTGRES_IMAGE" \
+            -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+          for _ in $(seq 1 300); do
             if psql "$DIRECT_DSN" -c 'SELECT 1' >/dev/null 2>&1; then
               exit 0
             fi
-            sleep 1
+            sleep 0.2
           done
           echo "::error::Postgres did not become ready in time"
           exit 1
@@ -130,14 +144,6 @@ jobs:
         env:
           DIRECT_DSN: postgres://postgres:postgres@localhost:5432/scorearc?sslmode=disable
         run: for migration in backend/migrations/*.up.sql; do psql "$DIRECT_DSN" -v ON_ERROR_STOP=1 -f "$migration"; done
-      - name: Test Go backend
-        if: steps.plan.outputs.run_backend == 'true'
-        working-directory: backend
-        run: go test -race ./...
-      - name: Vet Go backend
-        if: steps.plan.outputs.run_backend == 'true'
-        working-directory: backend
-        run: go vet ./...
       - name: Verify database migration rollback
         if: steps.plan.outputs.run_backend == 'true'
         env:
@@ -146,6 +152,14 @@ jobs:
       - name: Stop migration Postgres
         if: always() && steps.plan.outputs.run_backend == 'true'
         run: docker rm -f scorearc-postgres >/dev/null 2>&1 || true
+      - name: Test Go backend
+        if: steps.plan.outputs.run_backend == 'true'
+        working-directory: backend
+        run: go test -race ./...
+      - name: Vet Go backend
+        if: steps.plan.outputs.run_backend == 'true'
+        working-directory: backend
+        run: go vet ./...
       - name: Refresh release targets after tests
         id: release_services
         if: >-

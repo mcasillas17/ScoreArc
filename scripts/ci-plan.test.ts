@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { load } from 'js-yaml';
 import {
@@ -13,6 +13,7 @@ import {
   findVerifiedPullRequestVerification,
   isControlPlanePath,
   planCI,
+  resolveBackendFrontendInputs,
   selectProductionServices,
   stepsSucceeded,
 } from './ci-plan.mjs';
@@ -134,8 +135,19 @@ describe('CI path classification', () => {
     // Pure UI / frontend files run only frontend
     ['src/app/globals.css', [true, false]],
     ['src/components/SiteNav.tsx', [true, false]],
+    ['src/i18n/messages/en.ts', [true, false]],
     ['src/i18n/messages/es.ts', [true, false]],
     ['src/lib/ogUrl.ts', [true, false]],
+    ['src/lib/telemetry/client.ts', [true, false]],
+    ['src/lib/telemetry/client.test.ts', [true, false]],
+    ['src/lib/telemetry/inbound.ts', [true, false]],
+    ['src/lib/telemetry/server.test.ts', [true, false]],
+    ['src/server/data/standingCompetition.ts', [true, false]],
+    ['src/server/data/standingCompetition.test.ts', [true, false]],
+    ['src/server/data/homeDigest.ts', [true, false]],
+    ['src/server/data/store.test.ts', [true, false]],
+    ['src/server/data/__fixtures__/fixtures.test.ts', [true, false]],
+    ['src/server/data/contracts/reader-contract.test.ts', [true, false]],
     ['public/favicon.ico', [true, false]],
     ['next.config.ts', [true, false]],
     ['eslint.config.mjs', [true, false]],
@@ -164,12 +176,23 @@ describe('CI path classification', () => {
     ['backend/ingester/Dockerfile', [true, true]],
     ['backend/reader/Dockerfile', [true, true]],
     ['backend/shared/source/testdata/world-cup-2002.json', [true, true]],
+    ['src/server/data/archivePlayer.test.ts', [true, true]],
     ['src/server/data/store.ts', [true, true]],
+    ['src/server/data/competitions.ts', [true, true]],
+    ['src/server/data/teamCrosswalk.json', [true, true]],
     ['src/server/data/__fixtures__/espn-standings.json', [true, true]],
     ['src/server/data/contracts/reader-contract.json', [true, true]],
+    ['src/server/data/contracts/team-insights.json', [true, true]],
+    ['src/server/data/contracts/derived-standings.json', [true, true]],
     ['src/lib/readerResources.ts', [true, true]],
     ['src/lib/matchFreshness.ts', [true, true]],
+    ['src/lib/providerUrls.ts', [true, true]],
+    ['src/lib/liguilla.ts', [true, true]],
+    ['src/lib/liguillaPredictions.ts', [true, true]],
+    ['src/lib/englishStanding.ts', [true, true]],
     ['src/lib/telemetry/http.ts', [true, true]],
+    ['src/lib/telemetry/redirects.ts', [true, true]],
+    ['src/lib/telemetry/server.ts', [true, true]],
     ['package.json', [true, true]],
     ['package-lock.json', [true, true]],
     ['tsconfig.json', [true, true]],
@@ -178,6 +201,71 @@ describe('CI path classification', () => {
     ['unknown-root-file.txt', [true, false]],
   ])('classifies %s as [frontend, backend] = %j', (path, expected) => {
     expect([affectsFrontendTest(path), affectsBackendTest(path)]).toEqual(expected);
+  });
+
+  it('resolves the archivePlayer replay graph completely and covers every Go cross-boundary file reference', () => {
+    const resolved = resolveBackendFrontendInputs();
+    expect(resolved.complete).toBe(true);
+    expect(resolved.paths.has('src/server/data/archivePlayer.test.ts')).toBe(true);
+    expect(resolved.paths.has('src/i18n/messages/en.ts')).toBe(false);
+    expect(resolved.paths.has('src/server/data/standingCompetition.ts')).toBe(false);
+
+    // Every relative path in backend/**/*.go that escapes backend/ must trigger backend tests.
+    const root = resolve('.');
+    const goFiles: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name.endsWith('.go')) goFiles.push(full);
+      }
+    };
+    walk(join(root, 'backend'));
+
+    const externalRefs: string[] = [];
+    for (const file of goFiles) {
+      const content = readFileSync(file, 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/.*$/gm, '');
+      for (const match of content.matchAll(/"(\.\.\/(?:\.\.\/)+[^"\s]+)"/g)) {
+        const raw = match[1];
+        if (raw.includes('secret')) continue;
+        const target = relative(root, resolve(dirname(file), raw)).replace(/\\/g, '/');
+        if (target.startsWith('..') || target.startsWith('backend/') || target.startsWith('node_modules/')) continue;
+        externalRefs.push(target);
+        const sample = target.endsWith('/') || !target.includes('.') ? `${target.replace(/\/$/, '')}/sample.json` : target;
+        expect(affectsBackendTest(sample), `${relative(root, file)} references ${raw} -> ${sample}`).toBe(true);
+      }
+    }
+    expect(externalRefs.length).toBeGreaterThan(0);
+  });
+
+  it('fails closed when the archivePlayer dependency graph cannot be resolved completely', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'scorearc-ci-plan-graph-'));
+    try {
+      // Missing entry file
+      const missing = resolveBackendFrontendInputs(dir);
+      expect(missing.complete).toBe(false);
+      expect(affectsBackendTest('src/server/data/standingCompetition.ts', missing)).toBe(true);
+      expect(affectsBackendTest('src/lib/ogUrl.ts', missing)).toBe(true);
+      expect(affectsBackendTest('src/i18n/messages/en.ts', missing)).toBe(true);
+      expect(affectsBackendTest('src/components/SiteNav.tsx', missing)).toBe(false);
+
+      // Unresolved local import
+      mkdirSync(join(dir, 'src/server/data'), { recursive: true });
+      writeFileSync(join(dir, 'src/server/data/archivePlayer.test.ts'), "import './doesNotExist';\n");
+      const broken = resolveBackendFrontendInputs(dir);
+      expect(broken.complete).toBe(false);
+      expect(affectsBackendTest('src/server/data/standingCompetition.ts', broken)).toBe(true);
+
+      // Dynamic non-literal import
+      writeFileSync(join(dir, 'src/server/data/archivePlayer.test.ts'), 'export const load = (p: string) => import(p);\n');
+      const dynamic = resolveBackendFrontendInputs(dir);
+      expect(dynamic.complete).toBe(false);
+      expect(affectsBackendTest('src/server/data/standingCompetition.ts', dynamic)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('marks workflow and release control files as control-plane paths', () => {
@@ -438,6 +526,40 @@ describe('workflow and Dependabot configuration contracts', () => {
     }
     expect(stepsSucceeded(makeSuccessSteps(FRONTEND_VERIFIED_STEPS), FRONTEND_VERIFIED_STEPS)).toBe(true);
     expect(stepsSucceeded([...makeSuccessSteps(FRONTEND_VERIFIED_STEPS), { name: 'Test frontend', conclusion: 'success' }], FRONTEND_VERIFIED_STEPS)).toBe(false);
+  });
+
+  it('caches ESLint content hashes and reuses a pinned postgres:16-alpine image across migrations and Go tests', () => {
+    const raw = readFileSync('.github/workflows/ci.yml', 'utf8');
+    const workflow = load(raw) as {
+      jobs: {
+        test: {
+          steps: { name?: string; uses?: string; if?: string; env?: Record<string, string>; with?: Record<string, string>; run?: string }[];
+        };
+      };
+    };
+    const steps = workflow.jobs.test.steps;
+
+    const eslintCache = steps.find(step => step.uses?.startsWith('actions/cache@') && step.with?.path === '.eslintcache');
+    expect(eslintCache).toBeDefined();
+    expect(eslintCache?.if).toBe("steps.plan.outputs.run_frontend == 'true'");
+    expect(eslintCache?.with?.key).toContain("hashFiles('eslint.config.mjs', 'package-lock.json')");
+    const lintStep = steps.find(step => step.name === 'Lint frontend');
+    expect(lintStep?.run).toContain('npm run lint -- --cache --cache-strategy content');
+
+    const startPg = steps.find(step => step.name === 'Start Postgres for migration checks');
+    expect(startPg?.env?.POSTGRES_IMAGE).toMatch(/^postgres:16-alpine@sha256:[a-f0-9]{64}$/);
+    expect(startPg?.run).toContain('docker tag');
+    expect(startPg?.run).toContain('postgres:16-alpine');
+    expect(startPg?.run).toContain('--tmpfs /var/lib/postgresql/data:rw');
+    expect(startPg?.run).toContain('fsync=off');
+
+    // Run migration apply + rollback and stop the migration container before Go tests
+    // so rollback failures fail fast and Postgres does not sit idle during go test.
+    const indexOf = (name: string) => steps.findIndex(step => step.name === name);
+    expect(indexOf('Start Postgres for migration checks')).toBeLessThan(indexOf('Apply database migrations'));
+    expect(indexOf('Apply database migrations')).toBeLessThan(indexOf('Verify database migration rollback'));
+    expect(indexOf('Verify database migration rollback')).toBeLessThan(indexOf('Stop migration Postgres'));
+    expect(indexOf('Stop migration Postgres')).toBeLessThan(indexOf('Test Go backend'));
   });
 
   it('groups Dependabot updates monthly with a 7-day cooldown across all 5 ecosystems', () => {
