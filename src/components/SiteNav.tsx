@@ -734,6 +734,11 @@ export default function SiteNav() {
         <img className="sn-lockup" src="/brand/scorearc-lockup-3a-dark.svg" alt="" width={300} height={104} />
       </Link>
 
+      <div className="sn-site">
+        {browse(false)}
+        <QuickJumpTrigger />
+      </div>
+
       <button
         type="button"
         className="sn-lang"
@@ -743,11 +748,6 @@ export default function SiteNav() {
       >
         {t('nav.switchLanguageCode')}
       </button>
-
-      <div className="sn-site">
-        {browse(false)}
-        <QuickJumpTrigger />
-      </div>
 
       {/* Two levels: the sections inside, the picked section's dial outside. */}
       <div className="sn-levels">{levelSlots(LEVEL_STEP_DEG)}</div>

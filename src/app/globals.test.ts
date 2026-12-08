@@ -223,3 +223,50 @@ describe('touch tap targets', () => {
     expect(px(cascadeSimpleClassProperty([...classNames], 'min-height', 1024, true))).toBeGreaterThanOrEqual(44);
   });
 });
+
+describe('frosted glass backdrop-filter', () => {
+  it('authors backdrop-filter unprefixed so LightningCSS emits both standard and -webkit- rules', () => {
+    const prefixed: string[] = [];
+    const standard: string[] = [];
+    stylesheet.walkDecls((decl) => {
+      if (decl.prop === '-webkit-backdrop-filter') prefixed.push(`${decl.source?.start?.line}:${decl.value}`);
+      if (decl.prop === 'backdrop-filter') standard.push(`${decl.source?.start?.line}:${decl.value}`);
+    });
+    expect(standard.length).toBeGreaterThanOrEqual(8);
+    expect(prefixed).toEqual([]);
+  });
+});
+
+describe('mobile masthead quick jump', () => {
+  const PHONE = 360;
+
+  it('keeps the quick-jump trigger visible and 44x44 in the phone masthead while hiding desktop rail items', () => {
+    expect(selectorProperty('.sn-site', 'display', PHONE)).not.toBe('none');
+    expect(selectorProperty('.sn-site .sn-item', 'display', PHONE)).toBe('none');
+    expect(selectorProperty('.sn-quick', 'display', PHONE)).toBe('flex');
+    expect(selectorProperty('.sn-quick', 'width', PHONE)).toBe('44px');
+    expect(selectorProperty('.sn-quick', 'height', PHONE)).toBe('44px');
+  });
+});
+
+describe('bracket replay bar reservation', () => {
+  const px = (value: string | undefined) => Number(value?.match(/^(\d+(?:\.\d+)?)px$/)?.[1] ?? 0);
+
+  it('reserves the replay bar height before hydration and hides it under reduced motion', () => {
+    expect(px(selectorProperty('.bracket-replay-bar', 'min-height', 1280))).toBeGreaterThanOrEqual(36);
+    expect(px(selectorProperty('.bracket-replay-bar', 'min-height', 360))).toBeGreaterThanOrEqual(44);
+    expect(px(cascadeSimpleClassProperty(['bracket-replay-bar'], 'min-height', 1024, true))).toBeGreaterThanOrEqual(44);
+
+    let reducedMotionHidesBar = false;
+    stylesheet.walkRules((rule) => {
+      const inReducedMotion = (rule.parent as unknown as { params?: string })?.params
+        === '(prefers-reduced-motion: reduce)';
+      if (!inReducedMotion) return;
+      if (!rule.selectors.some((s) => s.trim() === '.bracket-replay-bar')) return;
+      if (rule.nodes.some((n) => n.type === 'decl' && n.prop === 'display' && n.value === 'none')) {
+        reducedMotionHidesBar = true;
+      }
+    });
+    expect(reducedMotionHidesBar).toBe(true);
+  });
+});

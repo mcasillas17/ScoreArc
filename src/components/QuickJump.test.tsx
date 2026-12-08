@@ -22,13 +22,14 @@ vi.mock('next/link', () => ({ default: ({ prefetch, children, ...props }: React.
 
 const america = { teamId: 'mex-america', competitionId: 'liga-mx', name: 'América' };
 
-function renderQuickJump(locale: 'en' | 'es' = 'en') {
+function renderQuickJump(locale: 'en' | 'es' = 'en', extra?: React.ReactNode) {
   return render(
     <I18nProvider locale={locale}>
       <button type="button">Elsewhere</button>
       <input aria-label="Elsewhere input" />
       <textarea aria-label="Elsewhere notes" />
       <div contentEditable suppressContentEditableWarning aria-label="Elsewhere editor"><span>draft</span></div>
+      {extra}
       <QuickJump />
     </I18nProvider>,
   );
@@ -63,6 +64,7 @@ describe('QuickJump', () => {
     press('/');
     const dialog = screen.getByRole('dialog', { name: 'Quick jump' });
     const input = within(dialog).getByRole('combobox', { name: 'Quick jump' });
+    expect(within(dialog).getByRole('listbox', { name: 'Quick jump results' })).toBeTruthy();
     expect(document.activeElement).toBe(input);
 
     fireEvent.change(input, { target: { value: 'liga' } });
@@ -79,7 +81,7 @@ describe('QuickJump', () => {
   });
 
   it('leaves / alone while the reader is typing in a field, and with a modifier held', () => {
-    renderQuickJump();
+    renderQuickJump('en', <select aria-label="Elsewhere select"><option>A</option></select>);
     const input = screen.getByLabelText('Elsewhere input');
     input.focus();
     press('/', {}, input);
@@ -88,6 +90,11 @@ describe('QuickJump', () => {
     const notes = screen.getByLabelText('Elsewhere notes');
     notes.focus();
     press('/', {}, notes);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    const select = screen.getByLabelText('Elsewhere select');
+    select.focus();
+    press('/', {}, select);
     expect(screen.queryByRole('dialog')).toBeNull();
 
     const editor = screen.getByLabelText('Elsewhere editor');
@@ -117,6 +124,42 @@ describe('QuickJump', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     press('k', { ctrlKey: true });
     expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('leaves Ctrl+K alone inside text fields on Apple platforms while keeping Cmd+K', () => {
+    const platform = vi.spyOn(window.navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    try {
+      renderQuickJump();
+      const input = screen.getByLabelText('Elsewhere input');
+      input.focus();
+
+      const ctrlKInField = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true });
+      act(() => { input.dispatchEvent(ctrlKInField); });
+      expect(ctrlKInField.defaultPrevented).toBe(false);
+      expect(screen.queryByRole('dialog')).toBeNull();
+
+      // Cmd+K still opens Quick Jump from inside the field on macOS.
+      const cmdK = new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true });
+      act(() => { input.dispatchEvent(cmdK); });
+      expect(cmdK.defaultPrevented).toBe(true);
+      expect(screen.getByRole('dialog')).toBeTruthy();
+
+      // Inside Quick Jump's own input on macOS, Ctrl+K stays free for text editing while Cmd+K toggles closed.
+      const combobox = screen.getByRole('combobox');
+      const ctrlKInQuickJump = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true });
+      act(() => { combobox.dispatchEvent(ctrlKInQuickJump); });
+      expect(ctrlKInQuickJump.defaultPrevented).toBe(false);
+      expect(screen.getByRole('dialog')).toBeTruthy();
+
+      press('k', { metaKey: true }, combobox);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      // Closing returned focus to the input, so move focus onto a non-text control.
+      screen.getByRole('button', { name: 'Elsewhere' }).focus();
+      press('k', { ctrlKey: true });
+      expect(screen.getByRole('dialog')).toBeTruthy();
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   it('moves through results with the arrow keys and navigates on Enter', () => {
@@ -158,6 +201,7 @@ describe('QuickJump', () => {
     renderQuickJump('es');
     press('/');
     const dialog = screen.getByRole('dialog', { name: 'Acceso rápido' });
+    expect(within(dialog).getByRole('listbox', { name: 'Resultados de acceso rápido' })).toBeTruthy();
     expect(within(dialog).getByRole('option', { name: /América/ }).getAttribute('href'))
       .toBe('/es/c/liga-mx/2026-apertura/team/mex-america#performance');
 
