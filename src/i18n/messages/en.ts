@@ -447,6 +447,7 @@ export const en = {
   'nav.playersOf': (name: string) => `${name} players`,
   'nav.competitions': 'Competitions',
   'nav.quickJump': 'Quick jump',
+  'nav.quickJumpResults': 'Quick jump results',
   'nav.quickJumpPlaceholder': 'Jump to a competition or search teams…',
   'nav.quickJumpSearchTeams': (query: string) => `Search teams for "${query}"`,
   'hub.group.playingNow': 'Playing now',

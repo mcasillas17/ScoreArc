@@ -435,6 +435,7 @@ export const es = {
   'nav.playersOf': (name: string) => `Jugadores de ${name}`,
   'nav.competitions': 'Competiciones',
   'nav.quickJump': 'Acceso rápido',
+  'nav.quickJumpResults': 'Resultados de acceso rápido',
   'nav.quickJumpPlaceholder': 'Ir a una competición o buscar equipos…',
   'nav.quickJumpSearchTeams': (query: string) => `Buscar equipos para "${query}"`,
   'hub.group.playingNow': 'Jugando ahora',

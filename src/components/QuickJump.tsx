@@ -63,6 +63,13 @@ function isTyping(node: EventTarget | null): boolean {
     || node.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
 }
 
+/** Apple OS text fields use Ctrl+K as Emacs delete-to-end-of-line; leave it intact there. */
+function isApplePlatform(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const uaPlatform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform;
+  return /mac|iphone|ipad|ipod/i.test(uaPlatform || navigator.platform || navigator.userAgent || '');
+}
+
 type Group = 'competitions' | 'teams' | 'search';
 
 /**
@@ -148,9 +155,11 @@ export default function QuickJump() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return;
-      const chord = (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k';
-      const slash = e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey
-        && !isTyping(e.target) && !isTyping(document.activeElement);
+      const typing = isTyping(e.target) || isTyping(document.activeElement);
+      const isCtrlOnly = e.ctrlKey && !e.metaKey;
+      const chord = (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k'
+        && !(isCtrlOnly && typing && isApplePlatform());
+      const slash = e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !typing;
       if (!chord && !slash) return;
       if (open) {
         if (chord) {
@@ -316,7 +325,7 @@ export default function QuickJump() {
               </svg>
             </button>
           </div>
-          <div id={listId} className="qj-list" role="listbox" aria-label={t('nav.quickJump')}>
+          <div id={listId} className="qj-list" role="listbox" aria-label={t('nav.quickJumpResults')}>
             {groups.map(({ group, label }) => {
               const rows = results.map((result, index) => ({ result, index })).filter(({ result }) => result.group === group);
               if (!rows.length) return null;

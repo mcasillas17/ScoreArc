@@ -1652,6 +1652,7 @@ a.sn-item:hover { color: var(--text); }
     position: sticky;
     display: flex;
     align-items: center;
+    gap: 8px;
     width: 100%;
     height: 56px;
     padding: 0 16px;
@@ -1663,11 +1664,19 @@ a.sn-item:hover { color: var(--text); }
   .sn-brand { position: static; width: auto; }
   .sn-mark { display: none; }
   .sn-lockup { display: block; width: 132px; }
+  .sn-site {
+    position: static;
+    margin-left: auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 0;
+  }
+  .sn-site .sn-item { display: none; }
   .sn-lang {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    margin-left: auto;
+    margin-left: 0;
     min-width: 44px;
     min-height: 36px;
     padding: 0 10px;
@@ -1684,7 +1693,6 @@ a.sn-item:hover { color: var(--text); }
   }
   .sn-lang:hover { border-color: var(--accent); color: var(--accent-bright); }
   .sn-lang:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .sn-site,
   .sn-levels,
   .sn .sn-dial,
   .sn-pin,
