@@ -10,8 +10,13 @@ import { chooseWhatsOn, whatsOnHeadline } from '@/lib/digest';
 
 /** How many match cards the digest shows. A digest is a glance; the nav is the
  *  way into a competition's full list. This is also the whole page's match
- *  budget — no match may appear twice on it. */
-const WHATS_ON_SHOWN = 6;
+ *  budget — no match may appear twice on it.
+ *
+ *  The grid is two columns and a lead card spans both. One lead takes five
+ *  cards (1 + 2 pairs); two live leads take six (2 + 2 pairs). Any other count
+ *  leaves a lone card in a half-empty row. */
+const WHATS_ON_SHOWN_ONE_LEAD = 5;
+const WHATS_ON_SHOWN_TWO_LEADS = 6;
 /** The switcher shows the top five for whichever competition is selected. */
 const SCORERS_PER_BOARD = 5;
 
@@ -69,6 +74,7 @@ export function loadDigestSports(ongoing: Competition[], now: Date, locale: Loca
     const boards = readSection(source, seasons.filter(rc => supportsResource(rc.season, 'leaders')), boardLimit, async rc => ({
       competition: competitionLabel(rc.competition, rc.season.id),
       seasonLabel: rc.season.label,
+      hasPlayers: supportsResource(rc.season, 'players'),
       leaders: (await source.getLeaders(rc)).scorers.slice(0, SCORERS_PER_BOARD),
     }), (rows, coverage) => ({ rows: rows.filter(row => row.leaders.length > 0), coverage }), pool);
     return { matches, boards };
@@ -76,7 +82,11 @@ export function loadDigestSports(ongoing: Competition[], now: Date, locale: Loca
 
   if (!isSelectedDataStore(store)) {
     const { matches, boards } = read(store);
-    return { matches: matches.ready, boards: boards.ready };
+    return {
+      matches: matches.ready,
+      boards: Promise.all([boards.ready, matches.ready.catch(() => undefined)])
+        .then(([b, m]) => leadWithActive(b, m?.active ?? [])),
+    };
   }
   // Keep only the current attempt's observations. On deadline an unfinished
   // window or leaderboard cannot erase rows already received on that source.
@@ -85,12 +95,34 @@ export function loadDigestSports(ongoing: Competition[], now: Date, locale: Loca
     current = read(source);
     return Promise.all([current.matches.ready, current.boards.ready] as const);
   }, undefined, 3); // News streams independently on the fourth wire slot.
-  return {
-    matches: attempt.then(([matches]) => matches, () => current?.matches.snapshot()
-      ?? { ...digestMatches([], now, locale), coverage: 'unavailable' as const }),
-    boards: attempt.then(([, boards]) => boards, () => current?.boards.snapshot()
-      ?? { rows: [], coverage: 'unavailable' as const }),
-  };
+  const matches = attempt.then(([matches]) => matches, () => current?.matches.snapshot()
+    ?? { ...digestMatches([], now, locale), coverage: 'unavailable' as const });
+  const boards = attempt.then(([, boards]) => boards, () => current?.boards.snapshot()
+    ?? { rows: [], coverage: 'unavailable' as const });
+  return { matches, boards: Promise.all([boards, matches]).then(([b, m]) => leadWithActive(b, m.active)) };
+}
+
+/** The scorer card opens on its first board, so the competitions with a match
+ *  in the digest's pool lead it. Quiet competitions follow in registry order —
+ *  the sort is stable and they share a rank. The order is only known once the
+ *  matches have settled, so the scorers settle after them rather than racing. */
+function leadWithActive<R extends { competition: { id: string } }, B extends { rows: R[] }>(boards: B, active: string[]): B {
+  const rank = new Map(active.map((id, i) => [id, i]));
+  const rankOf = (row: R) => rank.get(row.competition.id) ?? active.length;
+  return { ...boards, rows: [...boards.rows].sort((a, b) => rankOf(a) - rankOf(b)) };
+}
+
+/** Where "+N more matches" leads. One competition's overflow opens that
+ *  competition's match list; overflow spanning several would hide all but one
+ *  of them behind a single competition's list, so it opens the competitions
+ *  index instead (the page adds the locale and the active category filter). */
+export const OVERFLOW_ACROSS_COMPETITIONS_HREF = '/competitions';
+
+function overflowHref(overflow: LiveEntry[], locale: Locale): string | null {
+  const first = overflow[0]?.competition;
+  if (!first) return null;
+  if (overflow.some((e) => e.competition.id !== first.id)) return OVERFLOW_ACROSS_COMPETITIONS_HREF;
+  return `/${locale}/c/${first.id}/${first.seasonId}/matches`;
 }
 
 function digestMatches(rows: LiveEntry[], now: Date, locale: Locale) {
@@ -104,9 +136,16 @@ function digestMatches(rows: LiveEntry[], now: Date, locale: Locale) {
   const msUntilKickoff = (e: LiveEntry) => new Date(e.match.kickoff).getTime() - now.getTime();
   const msToNext = buckets.upcoming.length > 0 ? msUntilKickoff(buckets.upcoming[0]) : null;
   const { mode, pool } = chooseWhatsOn(buckets, msUntilKickoff);
-  const shown = pool.slice(0, WHATS_ON_SHOWN);
+  // Mirrors DigestMatches' isLead: a second card leads only beside a live first.
+  const twoLeads = pool.length >= 2 && pool[0].match.state === 'live' && pool[1].match.state === 'live';
+  const shown = pool.slice(0, twoLeads ? WHATS_ON_SHOWN_TWO_LEADS : WHATS_ON_SHOWN_ONE_LEAD);
   // The count the heading quotes is the number of cards below it.
   const headline = whatsOnHeadline(mode, shown.length, msToNext, locale);
+  // `shown` is the head of `pool`, so the competitions on the cards come first.
+  const active = [...new Set(pool.map((e) => e.competition.id))];
+  const overflow = pool.slice(shown.length);
+  const overflowCount = overflow.length;
+  const moreHref = overflowHref(overflow, locale);
 
-  return { headline, shown };
+  return { headline, shown, active, overflowCount, moreHref };
 }

@@ -110,6 +110,26 @@ describe('StandingsPage', () => {
     expect(html.indexOf('Upcoming This Week')).toBeGreaterThan(html.indexOf('</h1>'));
   });
 
+  // A week with a finished match in it is not only "upcoming", so the heading
+  // stops promising that.
+  it('labels a week that mixes played and scheduled matches "This Week"', async () => {
+    stubStore([group('premier-league', 20)]);
+    const side = (id: string, score: number | null) => ({ id, name: id, abbr: id.toUpperCase(), crestUrl: null, score });
+    const week = (id: string, state: 'finished' | 'scheduled', date: string) => ({
+      id, state, date, status: 'Sat', round: null, venue: null,
+      home: side(`h${id}`, state === 'finished' ? 2 : null), away: side(`a${id}`, state === 'finished' ? 1 : null),
+    }) as never;
+    vi.spyOn(dataStore, 'getFixtures').mockResolvedValue([
+      week('1', 'finished', '2026-08-15T00:00:00Z'),
+      week('2', 'scheduled', '2026-08-20T00:00:00Z'),
+    ]);
+    const html = renderLocalized(await StandingsPage({
+      params: { locale: 'en', comp: 'premier-league', season: '2026-27' },
+    }));
+    expect(html).toContain('<h2 class="section-label">This Week</h2>');
+    expect(html).not.toContain('Upcoming This Week');
+  });
+
   // A finished edition has no "what's next".
   it('shows no fixture band for a past edition', async () => {
     stubStore([group('A', 4)]);

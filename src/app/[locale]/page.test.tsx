@@ -244,6 +244,80 @@ describe('Home digest', () => {
     });
   });
 
+  // The grid is two columns and a full-width lead card spans both, so one lead
+  // plus an even number of paired cards is the only shape without an orphan.
+  describe('the match grid cap', () => {
+    const moreLink = (html: string) => html.match(/<a[^>]*class="dg-more dg-more-matches"[^>]*>[^<]*<\/a>/)?.[0];
+
+    it('shows 5 cards (1 lead + 4 paired) on scheduled matchdays and links to more matches when pool overflows', async () => {
+      const scheduled = [1, 2, 3, 4, 5, 6, 7].map((n) => match(`sched${n}`, n));
+      vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(
+        byCompetition({ [FIRST]: scheduled.slice(0, 5), [SECOND]: scheduled.slice(5) }),
+      );
+      const html = await renderLocalized(await Home({ params: { locale: 'en' } }));
+      expect(matchIds(html)).toEqual(['sched1', 'sched2', 'sched3', 'sched4', 'sched5']);
+      const seasonId = resolveSeason(SECOND)!.season.id;
+      const link = moreLink(html);
+      expect(link).toContain(`href="/en/c/${SECOND}/${seasonId}/matches"`);
+      expect(link).toContain('+2 more matches');
+      expect(html.indexOf('data-match-id="sched5"')).toBeLessThan(html.indexOf('dg-more-matches'));
+    });
+
+    it('localizes the overflow link', async () => {
+      const scheduled = [1, 2, 3, 4, 5, 6].map((n) => match(`sched${n}`, n));
+      vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(byCompetition({ [FIRST]: scheduled }));
+      const html = await renderLocalized(await Home({ params: { locale: 'es' } }), 'es');
+      const link = moreLink(html);
+      expect(link).toContain(`href="/es/c/${FIRST}/${resolveSeason(FIRST)!.season.id}/matches"`);
+      expect(link).toContain('+1 partido más');
+    });
+
+    it('says "+1 more match" in the singular', async () => {
+      const scheduled = [1, 2, 3, 4, 5, 6].map((n) => match(`sched${n}`, n));
+      vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(byCompetition({ [FIRST]: scheduled }));
+      expect(moreLink(await renderLocalized(await Home({ params: { locale: 'en' } })))).toContain('+1 more match<');
+    });
+
+    it('links to the competitions index when the overflow spans competitions', async () => {
+      const scheduled = [1, 2, 3, 4, 5, 6, 7].map((n) => match(`sched${n}`, n));
+      vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(
+        byCompetition({ [FIRST]: scheduled.slice(0, 6), [SECOND]: scheduled.slice(6) }),
+      );
+      const html = await renderLocalized(await Home({ params: { locale: 'en' } }));
+      expect(matchIds(html)).toHaveLength(5);
+      const link = moreLink(html);
+      expect(link).toContain('href="/en/competitions"');
+      expect(link).toContain('+2 more matches');
+    });
+
+    it('keeps the category filter on the competitions index link', async () => {
+      const [a, b, c, d, e, f, g] = [1, 2, 3, 4, 5, 6, 7].map((n) => match(`sched${n}`, n));
+      vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(
+        byCompetition({ nwsl: [a, c, e, f], wsl: [b, d, g] }),
+      );
+      const html = await renderLocalized(await Home({ params: { locale: 'en' }, searchParams: { view: 'women' } }));
+      expect(matchIds(html)).toHaveLength(5);
+      expect(moreLink(html)).toContain('href="/en/competitions?view=women"');
+    });
+
+    it('shows no overflow link when every match fits', async () => {
+      const scheduled = [1, 2, 3, 4, 5].map((n) => match(`sched${n}`, n));
+      vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(byCompetition({ [FIRST]: scheduled }));
+      const html = await renderLocalized(await Home({ params: { locale: 'en' } }));
+      expect(matchIds(html)).toHaveLength(5);
+      expect(html).not.toContain('dg-more-matches');
+    });
+
+    it('keeps 6 cards (2 live leads + 4 paired) and links to the rest when 2+ are live', async () => {
+      const live = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => match(`live${n}`, 0, 'live'));
+      vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(byCompetition({ [FIRST]: live }));
+      const html = await renderLocalized(await Home({ params: { locale: 'en' } }));
+      expect(matchIds(html)).toHaveLength(6);
+      expect(count(html, 'dg-card--lead')).toBe(2);
+      expect(moreLink(html)).toContain('+2 more matches');
+    });
+  });
+
   describe('the mode ladder', () => {
     it('shows live matches ahead of imminent kickoffs', async () => {
       vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(
@@ -453,14 +527,47 @@ describe('Home digest', () => {
       expect(html).not.toContain('Player 6');
     });
 
-    // Six boards used to fill the page; now one card is switched between them.
-    it('renders one card with a switcher button per competition', async () => {
+    // Six boards used to fill the page; now one card is switched between them,
+    // with the first four labelled and the rest behind a "+N more" toggle.
+    it('renders one card with four labelled pills and a toggle for the rest', async () => {
       vi.spyOn(dataStore, 'getLiveWindow').mockResolvedValue([]);
       vi.spyOn(dataStore, 'getLeaders').mockResolvedValue({ scorers: [leader(1, 'Solo')], assists: [] });
       const html = await renderLocalized(await Home({ params: { locale: 'en' } }));
+      expect(ONGOING.length).toBeGreaterThan(4);
       expect(count(html, 'class="dg-board"')).toBe(1);
-      expect(count(html, 'class="dg-pick"')).toBe(ONGOING.length);
+      expect(count(html, 'class="dg-pick" aria-pressed')).toBe(4);
       expect(count(html, 'class="dg-pick" aria-pressed="true"')).toBe(1);
+      for (const comp of ONGOING.slice(0, 4)) expect(html).toContain(`<span class="dg-pick-label">${comp.shortName}</span>`);
+      expect(html).not.toContain(`<span class="dg-pick-label">${ONGOING[4].shortName}</span>`);
+      expect(count(html, 'dg-pick-more')).toBe(1);
+      expect(html).toContain(`+${ONGOING.length - 4} more</button>`);
+      expect(html).toContain('aria-expanded="false"');
+    });
+
+    it('links the board header to the players directory', async () => {
+      vi.spyOn(dataStore, 'getLiveWindow').mockResolvedValue([]);
+      vi.spyOn(dataStore, 'getLeaders').mockResolvedValue({ scorers: [leader(1, 'Solo')], assists: [] });
+      const html = await renderLocalized(await Home({ params: { locale: 'en' } }));
+      const seasonId = resolveSeason(FIRST)!.season.id;
+      expect(html).toContain(`class="dg-blink" href="/en/c/${FIRST}/${seasonId}/players">All players →</a>`);
+    });
+
+    // The card opens on its first board, so the competition playing now has to
+    // lead; idle competitions keep registry order behind it.
+    it('orders scorer boards with competitions playing today ahead of idle ones', async () => {
+      const [first, second] = [FIRST, SECOND].map((id) => getCompetition(id)!);
+      vi.spyOn(dataStore, 'getLiveWindow').mockImplementation(
+        byCompetition({ [SECOND]: [match('second-live', 0, 'live')] }),
+      );
+      vi.spyOn(dataStore, 'getLeaders').mockImplementation(async (rc: CompetitionSeason) =>
+        [FIRST, SECOND].includes(rc.competition.id)
+          ? { scorers: [leader(1, `Scorer ${rc.competition.id}`)], assists: [] }
+          : { scorers: [], assists: [] },
+      );
+      const html = await renderLocalized(await Home({ params: { locale: 'en' } }));
+      expect(html.match(/<span class="dg-bname">([^<]*)<\/span>/)?.[1]).toBe(second.shortName);
+      expect(html).toContain(`Scorer ${SECOND}`);
+      expect(html.indexOf(`title="${second.name}"`)).toBeLessThan(html.indexOf(`title="${first.name}"`));
     });
 
     // A board saying only "WORLD CUP" beside in-progress league boards gives

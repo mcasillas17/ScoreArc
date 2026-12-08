@@ -101,3 +101,54 @@ describe('Spanish team page', () => {
     expect(html).not.toContain('AME v ATL');
   });
 });
+
+describe('Team page header and schedule notice', () => {
+  async function render(
+    locale: 'en' | 'es',
+    team: TeamProfile,
+    scope: { comp: string; season: string; teamId: string } = { comp: 'liga-mx', season: '2026-apertura', teamId: 'mex-america' },
+  ) {
+    vi.spyOn(dataStore, 'getTeam').mockResolvedValue(team);
+    const node = await TeamPage({ params: { locale, ...scope } });
+    return renderToStaticMarkup(<I18nProvider locale={locale}>{node}</I18nProvider>);
+  }
+
+  it('names the competition by its display name and labels the record', async () => {
+    const html = await render('en', {
+      ...profile,
+      record: { summary: '9-6-2', gamesPlayed: 17, points: 33, goalDifference: 12 },
+      standing: { rank: 1, competition: 'Mexican Liga BBVA MX' },
+      standingSummary: '1st in Mexican Liga BBVA MX',
+    });
+    expect(html).toContain('1st in Liga MX');
+    expect(html).not.toContain('Mexican Liga BBVA MX');
+    expect(html).toContain('<strong>9W · 6D · 2L</strong>');
+  });
+
+  it.each([
+    ['en', 'world-cup', '2026', 'nat-mex', 'Group A', '1st in Group A'],
+    ['es', 'world-cup', '2026', 'nat-mex', 'Group A', '1.º en Group A'],
+    ['en', 'mls', '2026', 'can-cf-montreal', 'Eastern Conference', '1st in Eastern Conference'],
+  ] as const)('keeps the group or conference name as the standing label (%s %s)', async (locale, comp, season, teamId, table, expected) => {
+    const html = await render(locale, {
+      ...profile,
+      standing: { rank: 1, competition: table },
+      standingSummary: `1st in ${table}`,
+    }, { comp, season, teamId });
+    expect(html).toMatch(new RegExp(`<span class="tm-standing">${expected}</span>`));
+  });
+
+  it.each([
+    ['en', 'Retry', 'Some schedule data is unavailable'],
+    ['es', 'Reintentar', 'Parte del calendario no está disponible'],
+  ] as const)('offers a retry beside the partial-schedule notice in %s', async (locale, retry, notice) => {
+    const html = await render(locale, { ...profile, scheduleAvailability: { results: 'available', upcoming: 'unavailable' } });
+    expect(html).toContain(notice);
+    expect(html).toMatch(new RegExp(`<button type="button" class="tp-retry"[^>]*>${retry}</button>`));
+  });
+
+  it('shows no retry when the schedule is complete', async () => {
+    const html = await render('en', { ...profile, scheduleAvailability: { results: 'available', upcoming: 'available' } });
+    expect(html).not.toContain('tp-retry');
+  });
+});

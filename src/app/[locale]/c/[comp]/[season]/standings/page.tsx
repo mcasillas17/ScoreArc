@@ -102,6 +102,7 @@ export default async function StandingsPage({ params }: { params: SeasonParams }
           qualification={rc.season.qualification}
           zones={rc.season.zones}
           rounds={rc.season.rounds}
+          leagueOnly={!rc.season.format.hasBracket && !rc.season.playoffFormat}
         />
 
         {feed.matches.length > 0 && <UpcomingBanner feed={feed} rc={rc} />}

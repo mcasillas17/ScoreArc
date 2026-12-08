@@ -1,23 +1,26 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { Match } from '@/server/data/types';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { mapTeamSchedule } from '@/server/data/providers/espn-team';
 import raw from '@/server/data/__fixtures__/espn-team-schedule.json';
 import TeamPerformance from './TeamPerformance';
 import TeamSchedule from './TeamSchedule';
+import ScheduleUnavailableNotice from './ScheduleUnavailableNotice';
 import * as registry from '@/server/data/competitions';
 
-vi.mock('next/navigation', () => ({ usePathname: () => '/en', useRouter: () => ({ push: vi.fn() }) }));
+const refresh = vi.hoisted(() => vi.fn());
+vi.mock('next/navigation', () => ({ usePathname: () => '/en', useRouter: () => ({ push: vi.fn(), refresh }) }));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const scope = { competitionId: 'liga-mx', seasonId: '2026-apertura' };
 const base = mapTeamSchedule(raw)[0];
-function view(count: number, locale: 'en' | 'es' = 'en') {
+function view(count: number, locale: 'en' | 'es' = 'en', next: Match | null = null) {
   const matches = Array.from({ length: count }, (_, i) => ({ ...base, id: String(i), scope,
     kickoff: `2026-08-${String(i + 1).padStart(2, '0')}T12:00:00Z`, homeScore: i < 5 ? 2 : 0, awayScore: 0,
     state: 'finished' as const, statusName: 'STATUS_FULL_TIME' }));
   return render(<I18nProvider locale={locale}><TeamPerformance matches={matches} teamId={base.home.id}
-    scope={scope} next={null} teamStyle="crest"
+    scope={scope} next={next} teamStyle="crest"
     availability={{ results: 'available', upcoming: 'available' }} /></I18nProvider>);
 }
 
@@ -58,4 +61,36 @@ it('shows both periods’ counts and rate changes with ten matches', () => {
 it('localizes the compare disclosure in Spanish', () => {
   view(1, 'es');
   expect(screen.getByText('Comparar con los cinco anteriores')).toBeTruthy();
+});
+
+it('titles the section for what it shows: form alone, or form and the next match', () => {
+  view(2);
+  expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Recent form');
+  cleanup();
+  view(2, 'en', { ...base, id: 'next', state: 'scheduled', statusName: 'STATUS_SCHEDULED', homeScore: null, awayScore: null, kickoff: '2026-09-01T12:00:00Z' });
+  expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Form and next match');
+  cleanup();
+  view(2, 'es');
+  expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('Forma reciente');
+});
+
+it('rings only the newest form chip', () => {
+  const played = (id: string, day: string, homeScore: number) => ({ ...base, id, scope, kickoff: `2026-08-${day}T12:00:00Z`,
+    homeScore, awayScore: 0, state: 'finished' as const, statusName: 'STATUS_FULL_TIME' });
+  // Listed oldest first on purpose: the newest match is the drawn one on the 3rd.
+  const matches = [played('a', '01', 2), played('b', '02', 2), played('c', '03', 0)];
+  render(<I18nProvider locale="en"><TeamPerformance matches={matches} teamId={base.home.id} scope={scope} next={null}
+    teamStyle="crest" availability={{ results: 'available', upcoming: 'available' }} /></I18nProvider>);
+  const chips = [...document.querySelectorAll('.tp-form-button')];
+  expect(chips.map((chip) => chip.textContent)).toEqual(['D', 'W', 'W']);
+  expect(chips.map((chip) => chip.classList.contains('tp-form-button--latest'))).toEqual([true, false, false]);
+});
+
+it('offers a localized retry that refreshes the page data', () => {
+  render(<I18nProvider locale="es"><ScheduleUnavailableNotice /></I18nProvider>);
+  expect(screen.getByRole('status').textContent).toContain('Parte del calendario no está disponible');
+  const retry = screen.getByRole('button', { name: 'Reintentar' });
+  expect(retry.getAttribute('type')).toBe('button');
+  fireEvent.click(retry);
+  expect(refresh).toHaveBeenCalledTimes(1);
 });

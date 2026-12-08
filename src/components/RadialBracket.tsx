@@ -1,7 +1,7 @@
 'use client';
 
 import { imageThumbnail } from '@/lib/imageThumbnail';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type SVGProps } from 'react';
 import type { BracketRound, BracketMatch, BracketTeam } from '@/server/data/types';
 import { type ChampionTitleKey, type TeamStyle } from '@/server/data/competitions';
 import MatchDetailPopup, { type MatchSummary } from './MatchDetailPopup';
@@ -13,7 +13,7 @@ import {
   teamJourney, buildRings, ellipse, colorFor, roundSvgCoordinate, C,
   type RingNode, type JourneyStop, type BracketMode,
 } from './radialBracketModel';
-import { DEFAULT_SHAPE, roundLabelKey, type BracketShape, type RingGeom } from './bracketShape';
+import { DEFAULT_SHAPE, roundLabelKey, roundShortLabelKey, type BracketShape, type RingGeom } from './bracketShape';
 import { pollWhileVisible } from '@/lib/pollWhileVisible';
 import { trackFeedFailure, trackFeedRecovery } from '@/lib/telemetry/client';
 import { useTranslations } from '@/i18n/I18nProvider';
@@ -57,6 +57,25 @@ interface Props {
 // Outer crest sits just beyond its flag along the same radial, and is SMALLER
 // than the flag (as in the reference: federation logo smaller than the flag).
 const CREST_R = 25;
+
+// The SVG's viewBox: a square, so HTML laid over it can use plain percentages.
+const VIEW_MIN = -70;
+const VIEW_SIZE = 1140;
+const viewPercent = (coordinate: number) => `${((coordinate - VIEW_MIN) / VIEW_SIZE) * 100}%`;
+
+// Round markers sit on each ring's vertical axis. A ring whose flags leave less
+// than ROUND_LABEL_ROOM between them and the axis (the 32-team ring) moves its
+// marker just inside them; the innermost never comes closer to the hub than the
+// trophy's top edge (64) plus the marker's half-height and a gap.
+const ROUND_LABEL_ROOM = 20;
+const ROUND_LABEL_GAP = 22;
+const HUB_CLEARANCE = 78;
+
+function roundLabelRadius(cfg: RingGeom, nodeCount: number): number {
+  const room = cfg.rx * Math.sin(Math.PI / Math.max(nodeCount, 1)) - cfg.discR;
+  const r = room < ROUND_LABEL_ROOM ? cfg.rx - cfg.discR - ROUND_LABEL_GAP : cfg.rx;
+  return Math.max(r, HUB_CLEARANCE);
+}
 
 // FIFA 3-letter code -> federation crest URL (outer ring badge).
 const CREST_MAP: Record<string, string> = {
@@ -177,6 +196,20 @@ function arcTextPath(cx: number, cy: number, r: number, startDeg: number, endDeg
   return `M ${x1} ${y1} A ${r} ${r} 0 ${large} ${sweep} ${x2} ${y2}`;
 }
 
+/** The connector elbow a team's flag travels between two rings: a radial stub in
+ *  to the join radius, a tangential arc to the next node's angle, then a radial
+ *  stub in to the node. Shared by the hop animation and the journey highlight so
+ *  both follow exactly the line the connector draws. */
+function routePath(from: JourneyStop, stop: JourneyStop, geom: RingGeom[]): string {
+  const rc = geom[stop.depth - 1].rx;
+  const rp = geom[stop.depth].rx;
+  const rj = rp + (rc - rp) * 0.5;
+  const j0 = ellipse(rj, rj, from.node.angle);
+  const j1 = ellipse(rj, rj, stop.node.angle);
+  const sweep = stop.node.angle > from.node.angle ? 1 : 0;
+  return `M ${from.x} ${from.y} L ${j0.x} ${j0.y} A ${rj} ${rj} 0 0 ${sweep} ${j1.x} ${j1.y} L ${stop.x} ${stop.y}`;
+}
+
 export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPick, tieControls, onChampion, teamStyle, apiBase, teamBase, playerBase, shape: shapeProp, emblem, trophyImage, logo, logoInvert, championTitleKey = 'champion.competition', accent }: Props) {
   const t = useTranslations();
   const tint = accentTint(accent);
@@ -195,41 +228,63 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
   // Deepest ring any team reached, and the sim end-point. simRound counts ROUNDS
   // played: a team's flag at depth d appears at simRound >= d (it hopped in) and
   // greys at simRound >= d+1 (it then lost that round) — so +1 lets the last
-  // completed round's result resolve. The whole tournament plays forward on load.
+  // completed round's result resolve.
   const maxDepth = journeys.reduce((m, j) => Math.max(m, j.positions.length - 1), 0);
   const simTarget = maxDepth + 1;
   const targetRef = useRef(simTarget);
   targetRef.current = simTarget;
 
-  const [simRound, setSimRound] = useState(0);
-  const initDone = useRef(false);
+  // A bracket rests on its resolved state, so the very first paint already shows
+  // every decided round and the crown. The round-by-round play-through is opt-in
+  // (Replay rounds); replayRound is how far it has got, null at rest. Resting at
+  // simTarget also means newly decided rounds (live polls, predictions) show up
+  // without any bookkeeping.
+  const [replayRound, setReplayRound] = useState<number | null>(null);
+  // matchMedia can't be read during render without a hydration mismatch, so the
+  // control stays away until the effect has checked the reader's preference.
+  const [motionAllowed, setMotionAllowed] = useState(false);
   useEffect(() => {
-    const reduce =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    // reduced-motion: snap to the final resolved state, no round-by-round play.
-    if (reduce) {
-      setSimRound(targetRef.current);
-      initDone.current = true;
+    const query = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    if (!query) {
+      setMotionAllowed(true);
       return;
     }
-    setSimRound(0);
+    const sync = () => setMotionAllowed(!query.matches);
+    sync();
+    query.addEventListener?.('change', sync);
+    return () => query.removeEventListener?.('change', sync);
+  }, []);
+  const replayAvailable = mode === 'live' && motionAllowed && maxDepth > 0;
+  const replaying = replayRound !== null && replayAvailable;
+  const simRound = replayRound !== null && replayAvailable ? replayRound : simTarget;
+  const replayActive = replayRound !== null;
+  useEffect(() => {
+    if (!replayActive) return;
+    if (!replayAvailable) {
+      setReplayRound(null);
+      return;
+    }
     let d = 0;
     const id = setInterval(() => {
       d += 1;
-      setSimRound(d);
-      // read the LIVE target so a mid-intro deepening extends the play (no stall)
-      if (d >= targetRef.current) {
-        clearInterval(id);
-        initDone.current = true;
-      }
-    }, 2000); // 2s between ring jumps — a calmer level-by-level play-through
+      // read the LIVE target so a mid-replay deepening extends the play (no stall)
+      setReplayRound(d >= targetRef.current ? null : d);
+    }, 550);
     return () => clearInterval(id);
-  }, []);
-  // After the intro, keep up with newly-decided rounds (advance, don't replay).
+  }, [replayActive, replayAvailable]);
+
+  // Flags and routes glide in when they appear, but only for rounds that appear
+  // after the bracket has settled (replay, live updates). What is already
+  // resolved on load, or snapped to by Skip, must not animate in as if new.
+  // Each element captures this once, at mount.
+  const [settling, setSettling] = useState(true);
   useEffect(() => {
-    if (initDone.current) setSimRound((s) => Math.max(s, simTarget));
-  }, [simTarget]);
+    if (settling) setSettling(false);
+  }, [settling]);
+  const skipReplay = () => {
+    setSettling(true);
+    setReplayRound(null);
+  };
 
   // The CHAMPION is the effective winner of the FINAL (the innermost ring).
   const championNode = rings[geom.length - 1]?.find((n) => n.isWinner) ?? null;
@@ -252,6 +307,34 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
   } = useMatchDetails<BracketMatch>(apiBase, 'bracket');
   const handleView = (m: BracketMatch) => tieControls ? tieControls.open(m) : openDetails(m.detailMatch ?? m);
   const summaryFeedFailedFor = useRef<string | null>(null);
+
+  // Hovering or focusing an outer team lights up its route through the bracket.
+  // Predict mode has its own click semantics, so it never previews.
+  const [previewTeamId, setPreviewTeamId] = useState<string | null>(null);
+  const focusId = mode === 'live' ? previewTeamId : null;
+  const focusJourney = focusId ? journeyByTeam.get(focusId) ?? null : null;
+  // Where each outer team's tap leads: the deepest real match it has been
+  // drawn into (played or scheduled), no further than the round shown now.
+  // Projected (`proj-`) matches have no detail to open.
+  const outerMatch = new Map<string, BracketMatch>();
+  if (mode === 'live' && !tieControls) {
+    for (const node of rings[0] ?? []) {
+      const j = node.team.placeholder ? undefined : journeyByTeam.get(node.team.id);
+      if (!j) continue;
+      for (let i = Math.min(j.positions.length - 1, simRound); i >= 0; i--) {
+        const m = j.positions[i].node.match;
+        if (m && !m.id.startsWith('proj-')) {
+          outerMatch.set(node.team.id, m);
+          break;
+        }
+      }
+    }
+  }
+  const focusRound = focusJourney
+    ? champNode?.team.id === focusId
+      ? championTitle
+      : t(roundLabelKey(shape.knockoutRounds[Math.min(focusJourney.positions.length - 1, simRound)]))
+    : null;
 
   // Radar-ping cues use the client clock ("is this match today?"), so they only
   // render after mount to avoid an SSR/hydration mismatch.
@@ -307,18 +390,32 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
     }
   };
 
+  const handleOuterClick = (node: RingNode) => {
+    const m = outerMatch.get(node.team.id);
+    if (m) {
+      setPreviewTeamId(null);
+      handleView(m);
+    } else {
+      handleDiscClick(node);
+    }
+  };
+
   return (
     <div className="radial-bracket-wrap">
+      {focusJourney && focusRound && (
+        <div className="bracket-team-pill" aria-hidden="true">
+          {`${focusJourney.positions[0].node.team.name} · ${focusRound}`}
+        </div>
+      )}
       <BracketZoom>
+      <div className="bracket-frame">
       <svg
-        viewBox="-70 -70 1140 1140"
+        viewBox={`${VIEW_MIN} ${VIEW_MIN} ${VIEW_SIZE} ${VIEW_SIZE}`}
         aria-label={bracketLabel}
-        role={tieControls ? 'group' : 'img'}
+        role="group"
         style={{
           width: '100%',
           height: 'auto',
-          maxWidth: 820,
-          margin: '0 auto',
           display: 'block',
         }}
       >
@@ -449,8 +546,8 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
                   return (
                     <>
                       {/* luminous underlay */}
-                      <path
-                        className="bracket-conn-draw"
+                      <RouteDraw
+                        still={settling}
                         d={d}
                         fill="none"
                         stroke={winColor}
@@ -461,8 +558,8 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
                         pathLength={1}
                       />
                       {/* crisp national-colour line */}
-                      <path
-                        className="bracket-conn-draw"
+                      <RouteDraw
+                        still={settling}
                         d={d}
                         fill="none"
                         stroke={winColor}
@@ -496,8 +593,8 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
               />
               {championLine && (
                 <>
-                  <path
-                    className="bracket-conn-draw"
+                  <RouteDraw
+                    still={settling}
                     d={`M ${node.x} ${node.y} L ${inner.x} ${inner.y}`}
                     fill="none"
                     stroke={colorFor(node.team, tint('#e8b84b'))}
@@ -507,8 +604,8 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
                     filter="url(#conn-glow)"
                     pathLength={1}
                   />
-                  <path
-                    className="bracket-conn-draw"
+                  <RouteDraw
+                    still={settling}
                     d={`M ${node.x} ${node.y} L ${inner.x} ${inner.y}`}
                     fill="none"
                     stroke={colorFor(node.team, tint('#e8b84b'))}
@@ -601,6 +698,31 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
             );
           });
         })()}
+
+        {/* (2f) Hovered / focused team's journey: its route through every round
+            it has reached, lit over the neutral connectors. */}
+        {focusJourney && (
+          <g className="bracket-journey" pointerEvents="none">
+            {focusJourney.positions.slice(1).map((stop, i) => {
+              if (simRound < stop.depth) return null;
+              const d = routePath(focusJourney.positions[i], stop, geom);
+              return (
+                <g key={`journey-${stop.depth}`}>
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke={colorFor(stop.node.team, tint('#e8b84b'))}
+                    strokeWidth={10}
+                    strokeLinecap="round"
+                    opacity={0.55}
+                    filter="url(#conn-glow)"
+                  />
+                  <path d={d} fill="none" stroke={tint('#ffe9a8')} strokeWidth={4.4} strokeLinecap="round" />
+                </g>
+              );
+            })}
+          </g>
+        )}
 
         {/* (2b) Junction dots. A DECIDED slot shows the winner's flag (see the
             inner-ring discs below), so its dot is just a small colour marker. An
@@ -714,12 +836,15 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
               tint={tint}
               mode={mode}
               clickable={node.clickable}
-              viewable={!!tieControls && !!node.match && !node.team.placeholder}
+              viewable={(!!tieControls && !!node.match && !node.team.placeholder) || outerMatch.has(node.team.id)}
               label={tieControls && node.match ? `${node.team.name} · ${t(roundLabelKey(node.match.round))} · ${t('bracket.liguillaOpenTie', node.match.home.name, node.match.away.name)}` : undefined}
               // R32 badges start colored; losers grey once round 1 has played.
               greyed={node.eliminated && simRound >= 1}
               crestGreyed={crestGreyed}
-              onClick={() => handleDiscClick(node)}
+              focused={focusId === node.team.id}
+              dimmed={focusId != null && focusId !== node.team.id}
+              onPreview={mode === 'live' ? setPreviewTeamId : undefined}
+              onClick={() => handleOuterClick(node)}
               teamStyle={teamStyle}
             />
           );
@@ -742,6 +867,9 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
                 from={from}
                 geom={geom}
                 greyed={greyed}
+                focused={focusId === j.teamId}
+                dimmed={focusId != null && focusId !== j.teamId}
+                still={settling}
                 mode={mode}
                 openTie={tieControls?.open}
                 teamStyle={teamStyle}
@@ -859,7 +987,41 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
           </g>
         )}
       </svg>
+      {/* Round markers: a quiet abbreviation on each ring's vertical top axis —
+          the one channel no team or connector crosses — so the rings read as
+          rounds. They are HTML over the frame, not SVG text, so they render at
+          a true CSS size instead of shrinking with the viewBox on a short
+          desktop. Decorative: the diagram's label already names the rounds. */}
+      <div className="bracket-round-labels" aria-hidden="true">
+        {geom.map((cfg, depth) => (
+          <span
+            key={`round-label-${cfg.slug}`}
+            className="bracket-round-label"
+            style={{
+              left: viewPercent(C.x),
+              top: viewPercent(C.y - roundLabelRadius(cfg, rings[depth]?.length ?? 1)),
+            }}
+          >
+            {t(roundShortLabelKey(cfg.slug))}
+          </span>
+        ))}
+      </div>
+      </div>
       </BracketZoom>
+
+      {outerMatch.size > 0 && <p className="bracket-hint">{t('bracket.interactHint')}</p>}
+
+      {replayAvailable && (
+        <div className="bracket-replay-bar">
+          <button
+            type="button"
+            className="bracket-replay-btn"
+            onClick={replaying ? skipReplay : () => setReplayRound(0)}
+          >
+            {t(replaying ? 'bracket.skipReplay' : 'bracket.replay')}
+          </button>
+        </div>
+      )}
 
       {detail && (
         <MatchDetailPopup
@@ -874,6 +1036,13 @@ export default function RadialBracket({ rounds, mode = 'live', picks = {}, onPic
       )}
     </div>
   );
+}
+
+/** A winner-route stroke that draws itself in as it appears, unless it appeared
+ *  already settled (`still`, read once at mount). */
+function RouteDraw({ still, ...path }: { still: boolean } & SVGProps<SVGPathElement>) {
+  const [settled] = useState(still);
+  return <path {...path} className={settled ? 'bracket-conn-draw bracket-conn-draw--still' : 'bracket-conn-draw'} />;
 }
 
 /** A circular image disc filling its clip circle. */
@@ -965,6 +1134,9 @@ function OuterTeam({
   label,
   greyed,
   crestGreyed,
+  focused,
+  dimmed,
+  onPreview,
   onClick,
   teamStyle,
   tint,
@@ -976,6 +1148,12 @@ function OuterTeam({
   label?: string;
   greyed: boolean;
   crestGreyed: boolean;
+  /** This team's route is being previewed (hovered / focused). */
+  focused: boolean;
+  /** Another team's route is being previewed. */
+  dimmed: boolean;
+  /** Reports the hovered / focused team, or null when it is left. Live mode only. */
+  onPreview?: (teamId: string | null) => void;
   onClick: () => void;
   teamStyle: TeamStyle;
   tint: (hex: string) => string;
@@ -990,15 +1168,20 @@ function OuterTeam({
   const flag = team.placeholder ? null : flagUrl(team.abbr);
   const crest = team.placeholder ? null : crestSrc(team.abbr);
   const interactive = (mode === 'predict' && clickable) || viewable;
+  const preview = interactive ? onPreview : undefined;
 
   return (
     <g
       aria-label={label ?? team.name}
       className={`${interactive ? 'bracket-disc bracket-disc--clickable' : 'bracket-disc'}${
         greyed ? ' bracket-disc--eliminated' : ''
-      }`}
+      }${focused ? ' bracket-disc--focused' : ''}${dimmed ? ' bracket-disc--dimmed' : ''}`}
       onClick={interactive ? onClick : undefined}
       onKeyDown={interactive ? activate(onClick) : undefined}
+      onMouseEnter={preview && (() => preview(team.id))}
+      onMouseLeave={preview && (() => preview(null))}
+      onFocus={preview && (() => preview(team.id))}
+      onBlur={preview && (() => preview(null))}
       tabIndex={interactive ? 0 : undefined}
       role={interactive ? 'button' : 'img'}
     >
@@ -1104,6 +1287,9 @@ function InnerHop({
   from,
   geom,
   greyed,
+  focused,
+  dimmed,
+  still,
   mode,
   openTie,
   teamStyle,
@@ -1115,6 +1301,12 @@ function InnerHop({
   from: JourneyStop;
   geom: RingGeom[];
   greyed: boolean;
+  /** This team's route is being previewed from its outer roundel. */
+  focused: boolean;
+  /** Another team's route is being previewed. */
+  dimmed: boolean;
+  /** Appeared already settled: skip the glide in. Read once, at mount. */
+  still: boolean;
   mode: BracketMode;
   openTie?: (match: BracketMatch) => void;
   teamStyle: TeamStyle;
@@ -1140,16 +1332,9 @@ function InnerHop({
   const tie = openTie && (node.match ?? wonMatch);
   const interactive = !!tie || viewable || clickable;
 
-  // Motion path = the connector's winner route between the two rings: radial
-  // stub in to the join radius, tangential arc to the node's angle, radial stub
-  // in to the node. Identical geometry to the drawn connector (see section 2).
-  const rc = geom[stop.depth - 1].rx;
-  const rp = geom[stop.depth].rx;
-  const rj = rp + (rc - rp) * 0.5;
-  const j0 = ellipse(rj, rj, from.node.angle);
-  const j1 = ellipse(rj, rj, node.angle);
-  const sweep = node.angle > from.node.angle ? 1 : 0;
-  const motionPath = `M ${from.x} ${from.y} L ${j0.x} ${j0.y} A ${rj} ${rj} 0 0 ${sweep} ${j1.x} ${j1.y} L ${stop.x} ${stop.y}`;
+  // Motion path = the connector's winner route between the two rings, identical
+  // geometry to the drawn connector (see section 2).
+  const motionPath = routePath(from, stop, geom);
 
   let disc: React.ReactNode;
   if (teamStyle === 'crest') {
@@ -1173,7 +1358,8 @@ function InnerHop({
     offsetPath: `path('${motionPath}')`,
     offsetRotate: '0deg',
   } as CSSProperties;
-  const cls = `bracket-disc bracket-hop${interactive ? ' bracket-disc--clickable' : ''}${greyed ? ' bracket-disc--eliminated' : ''}`;
+  const [settled] = useState(still);
+  const cls = `bracket-disc bracket-hop${settled ? ' bracket-hop--still' : ''}${interactive ? ' bracket-disc--clickable' : ''}${greyed ? ' bracket-disc--eliminated' : ''}${focused ? ' bracket-disc--focused' : ''}${dimmed ? ' bracket-disc--dimmed' : ''}`;
 
   const handleClick = () => {
     if (openTie && tie) openTie(tie);

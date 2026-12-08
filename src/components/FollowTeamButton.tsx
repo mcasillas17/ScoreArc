@@ -8,11 +8,11 @@ export function TeamFollowsNotice({ notice }: { notice: ReturnType<typeof useTea
   return notice ? <p className="team-follows-notice" role="status">{t(`follows.${notice}`)}</p> : null;
 }
 
-export function FollowTeamToggle({ team, label = team.name, following }: { team: TeamFollow; label?: string; following: boolean }) {
+export function FollowTeamToggle({ team, label = team.name, following, className }: { team: TeamFollow; label?: string; following: boolean; className?: string }) {
   const t = useTranslations();
   return (
     <button
-      className="follow-team-button"
+      className={className ? `follow-team-button ${className}` : 'follow-team-button'}
       type="button"
       data-ux-action={following ? 'team-unfollow' : 'team-follow'}
       aria-pressed={following}

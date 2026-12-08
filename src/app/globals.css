@@ -1,10 +1,25 @@
 /* ===== ScoreArc — Pitch-Night Dark Theme ===== */
+/* Schibsted Grotesk: one variable WOFF2 per subset covers 400-900, served from
+   'self' to satisfy the font-src CSP. latin-ext carries glyphs outside
+   Latin-1 that Spanish club and city names can need. The latin file's tnum
+   feature is trimmed to digits only (upstream also widens . , : ; % # to digit
+   width, which spaces out "9:00 a.m." and "55%"); re-apply if the font is
+   re-fetched. */
 @font-face {
-  font-family: "Geist";
-  src: url("./fonts/GeistVF.woff") format("woff");
-  font-weight: 100 900;
+  font-family: "Schibsted Grotesk";
   font-style: normal;
+  font-weight: 400 900;
   font-display: swap;
+  src: url("./fonts/schibsted-grotesk-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Schibsted Grotesk";
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("./fonts/schibsted-grotesk-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 :root {
@@ -116,8 +131,7 @@ body {
   background-color: var(--bg);
   color: var(--text);
   caret-color: var(--accent-bright);
-  font-family: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue",
-    Arial, sans-serif;
+  font-family: "Schibsted Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   min-height: 100vh;
@@ -290,6 +304,26 @@ a.sn-item:hover { color: var(--text); }
 .sn-item--active .sn-icon { color: var(--accent); }
 .sn-icon { display: inline-flex; }
 .sn-icon svg { width: 20px; height: 20px; }
+/* Quick jump: a quiet search icon under Browse, in the same place whether the
+   rail is collapsed or expanded, so a pointer that expands the rail is still
+   over it. */
+.sn-quick {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.15s;
+}
+.sn-quick:hover { color: var(--text); }
+.sn-quick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sn-quick svg { width: 20px; height: 20px; }
 .sn-label,
 .sn-item .sn-arc { display: none; }
 .sn-scrim,
@@ -649,6 +683,12 @@ a.sn-item:hover { color: var(--text); }
   }
   .sn:is([data-hover], :has(:focus-visible), [data-pinned]) .sn-icon { display: none; }
   .sn:is([data-hover], :has(:focus-visible), [data-pinned]) .sn-label { display: block; }
+  /* Icon only, flush with the labels above it. A name would run under the
+     dial's step-up chevron, which sits at the same height. */
+  .sn:is([data-hover], :has(:focus-visible), [data-pinned]) .sn-quick {
+    justify-content: flex-start;
+    padding-left: 2px;
+  }
   .sn:is([data-hover], :has(:focus-visible), [data-pinned]) .sn-item .sn-arc {
     display: block;
     position: absolute;
@@ -706,6 +746,170 @@ a.sn-item:hover { color: var(--text); }
 }
 @media (min-width: 761px) and (max-height: 659px) {
   .sn:is([data-hover], :has(:focus-visible), [data-pinned]) .sn-dial-hint { display: none; }
+}
+
+/* ===== Quick jump ===== */
+/* A native modal <dialog>: the top layer, the inert page and Escape come from
+   the platform. `display` is only set while open, or the author rule would
+   beat the UA's `dialog:not([open]) { display: none }`.
+
+   `backdrop-filter` is written unprefixed on purpose: the CSS pipeline adds the
+   -webkit- twin itself, and when both are authored it keeps only the prefixed
+   one, which Chromium ignores -- the glass would silently go flat there. */
+.qj-dialog {
+  --qj-top: clamp(16px, 12dvh, 112px);
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 32px));
+  max-width: none;
+  max-height: min(560px, calc(100dvh - var(--qj-top) - 16px));
+  margin: var(--qj-top) auto auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--glass-surface);
+  color: var(--text);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), var(--glass-highlight);
+}
+.qj-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  animation: qj-in 0.16s var(--ease-out);
+}
+.qj-dialog:modal { overscroll-behavior: contain; }
+.qj-dialog::backdrop {
+  background: rgba(4, 7, 6, 0.56);
+  backdrop-filter: blur(2px);
+  overscroll-behavior: contain;
+}
+.qj-dialog[open]::backdrop { animation: qj-fade 0.16s var(--ease-out); }
+@keyframes qj-in {
+  from { opacity: 0; transform: translateY(-8px) scale(0.98); }
+}
+@keyframes qj-fade {
+  from { opacity: 0; }
+}
+.qj-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.qj-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 8px 8px 8px 16px;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--text-muted);
+}
+.qj-head:has(.qj-input:focus-visible) { box-shadow: inset 0 -2px 0 var(--accent); }
+.qj-head-icon { display: inline-flex; flex: none; }
+.qj-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  /* 16px: anything smaller makes iOS zoom the page on focus. */
+  font-size: 16px;
+}
+.qj-input::placeholder { color: var(--text-muted); opacity: 1; }
+.qj-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: border-color 0.16s var(--ease-out), color 0.16s var(--ease-out);
+}
+.qj-close:hover { border-color: var(--accent); color: var(--text); }
+.qj-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.qj-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 6px 8px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.qj-group + .qj-group { margin-top: 4px; }
+.qj-group-label {
+  padding: 10px 12px 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.qj-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.qj-row[aria-selected='true'] {
+  background: var(--surface-3);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.qj-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+}
+.qj-roundel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 2px solid var(--qj-ring, var(--accent));
+  border-radius: 50%;
+  background: var(--surface-2);
+}
+.qj-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.qj-meta {
+  margin-left: auto;
+  flex: none;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.qj-arrow { margin-left: auto; color: var(--accent-bright); }
+@media (max-width: 760px) {
+  .qj-dialog { --qj-top: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .qj-dialog[open],
+  .qj-dialog[open]::backdrop { animation: none; }
+  .qj-close,
+  .sn-quick { transition: none; }
 }
 
 /* ===== Main ===== */
@@ -783,12 +987,123 @@ a.sn-item:hover { color: var(--text); }
 }
 
 .radial-bracket-wrap {
+  position: relative;
   width: 100%;
   max-width: min(820px, calc(100dvh - 200px));
   margin: 0 auto;
   padding: 4px 0;
   display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* One-line cue under the live bracket that its teams and dots are tappable. */
+.radial-bracket-wrap .bracket-hint {
+  margin: 6px 0 0;
+  font-size: 13px;
+  text-align: center;
+}
+
+/* Names the team whose route is lit: floats over the top of the bracket frame
+   so it never moves the layout, and never takes the pointer from the discs. */
+.bracket-team-pill {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 6;
+  max-width: calc(100% - 16px);
+  transform: translateX(-50%);
+  padding: 6px 16px;
+  border: 1px solid var(--accent);
+  border-radius: 100px;
+  background: rgba(11, 11, 13, 0.94);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  animation: bracket-pill-in 0.14s ease-out both;
+}
+@keyframes bracket-pill-in {
+  from { opacity: 0; transform: translate(-50%, -4px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bracket-team-pill { animation: none; }
+}
+
+/* The square the SVG fills exactly, so a layer inside it lines up with the
+   viewBox. It is the container the round markers size themselves against. */
+.bracket-frame {
+  position: relative;
+  container: bracket-frame / inline-size;
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+}
+
+/* Round abbreviations on each ring's vertical axis. HTML over the SVG rather
+   than SVG text: a user-unit font shrinks with the viewBox, which on a short
+   desktop (1280x700 makes the frame 500px) put it under 12px. The layer takes
+   no pointer events and a dark halo keeps each mark legible over connector
+   lines and the centre glow. */
+.bracket-round-labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.bracket-round-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  color: var(--text-muted);
+  /* 12px from a 400px frame up (a 1280x600 desktop). Below that the markers
+     follow the frame down: a fixed 12px would reach the flags either side of
+     the 32-team ring's marker. */
+  font-size: min(12px, 3cqw);
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  text-shadow: 0 0 2px var(--bg), 0 0 2px var(--bg), 0 0 3px var(--bg);
+  user-select: none;
+}
+
+/* Optional round-by-round replay, below the bracket. Never shown in predict
+   mode or under prefers-reduced-motion (the component omits it). */
+.bracket-replay-bar {
+  display: flex;
   justify-content: center;
+  margin-top: 8px;
+}
+.bracket-replay-btn {
+  appearance: none;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  min-height: 36px;
+  padding: 6px 16px;
+  border-radius: 100px;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+.bracket-replay-btn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.bracket-replay-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (max-width: 640px) {
+  .bracket-replay-btn { min-height: 44px; }
 }
 
 /* Pinch/drag zoom wrapper for the bracket */
@@ -948,6 +1263,10 @@ a.sn-item:hover { color: var(--text); }
   offset-distance: 100%;
   animation: bracket-hop 1.25s ease both;
 }
+/* Already resolved when it appeared (page load, Skip): rest on the node. */
+.bracket-hop--still {
+  animation: none;
+}
 @media (prefers-reduced-motion: reduce) {
   .bracket-hop {
     animation: none;
@@ -968,6 +1287,10 @@ a.sn-item:hover { color: var(--text); }
 .bracket-conn-draw {
   stroke-dasharray: 1;
   animation: bracket-conn-draw 1.25s ease both;
+}
+.bracket-conn-draw--still {
+  animation: none;
+  stroke-dashoffset: 0;
 }
 @media (prefers-reduced-motion: reduce) {
   .bracket-conn-draw {
@@ -1019,6 +1342,25 @@ a.sn-item:hover { color: var(--text); }
 .bracket-slot-dot:focus-visible {
   outline: none;
   filter: brightness(1.2) drop-shadow(0 0 4px #ffe9a8);
+}
+
+/* Team journey preview (hover / focus on an outer roundel): the team lifts and
+   everyone else recedes so its lit route reads on its own. */
+.bracket-disc--focused {
+  filter: brightness(1.25) drop-shadow(0 0 6px rgba(255, 233, 168, 0.95));
+}
+.bracket-disc--focused.bracket-disc--eliminated {
+  filter: grayscale(1) brightness(0.62) drop-shadow(0 0 6px rgba(255, 233, 168, 0.8));
+}
+.bracket-disc--dimmed {
+  opacity: 0.38;
+  transition: opacity 0.15s ease, filter 0.4s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bracket-disc--clickable,
+  .bracket-disc--eliminated,
+  .bracket-disc--focused,
+  .bracket-disc--dimmed { transition: none; }
 }
 
 /* ===== Match Card ===== */
@@ -3130,6 +3472,15 @@ a.sn-item:hover { color: var(--text); }
   white-space: nowrap;
 }
 .dg-more:hover { text-decoration: underline; }
+/* The overflow cue under the match grid: quiet, but a full-size touch target. */
+.dg-more-matches {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin: -6px 0 0;
+  font-size: 13px;
+}
+.dg-more-matches:focus-visible { outline: 2px solid var(--brand-bright); outline-offset: 2px; }
 /* The standalone news page: one column, held to a reading measure rather than
    the digest's full 1180px. */
 .dg-onecol { max-width: none; }
@@ -3265,23 +3616,35 @@ a.sn-item:hover { color: var(--text); }
 .dg-status--live { color: var(--live-red); }
 
 /* --- Leading scorers --- */
-/* The competition switcher: orbital roundels echoing the site's arc geometry,
-   backed by a faint light tint so dark crests remain legible on dark cards. */
+/* The competition switcher: labelled pills, each leading with the competition's
+   mark in a faint light disc so dark crests stay legible on dark cards. Labels
+   are --text-muted (6:1) at rest and --text (10:1+) when hovered or selected,
+   so nothing here relies on opacity to dim text. */
 .dg-switch { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .dg-pick {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-height: 40px; min-width: 40px; padding: 0 7px;
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 40px; min-width: 40px; max-width: 100%; padding: 0 12px 0 6px;
   background: rgba(255, 255, 255, 0.05); border: 1px solid var(--hairline); border-radius: 999px;
-  cursor: pointer; opacity: 0.78;
-  transition: opacity 0.16s var(--ease-out), border-color 0.16s var(--ease-out), background-color 0.16s var(--ease-out);
+  color: var(--text-muted); font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1;
+  cursor: pointer;
+  transition: color 0.16s var(--ease-out), border-color 0.16s var(--ease-out), background-color 0.16s var(--ease-out);
 }
-.dg-pick:hover { opacity: 1; border-color: var(--border); background: rgba(255, 255, 255, 0.09); }
+.dg-pick:hover { color: var(--text); border-color: var(--border); background: rgba(255, 255, 255, 0.09); }
 .dg-pick[aria-pressed="true"] {
-  opacity: 1;
+  color: var(--text);
   border-color: var(--brand-bright);
   background: color-mix(in srgb, var(--brand) 16%, rgba(255, 255, 255, 0.06));
 }
-.dg-pick:focus-visible { outline: 2px solid var(--brand-bright); outline-offset: 2px; opacity: 1; }
+.dg-pick:focus-visible { outline: 2px solid var(--brand-bright); outline-offset: 2px; }
+.dg-pick-mark {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  min-width: 28px; height: 28px; padding: 0 4px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+}
+.dg-pick-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The fold-away toggle is text only, in the brand colour (8:1 on the pill). */
+.dg-pick-more { padding: 0 14px; color: var(--brand-bright); }
+.dg-pick-more:hover { color: var(--brand-bright); }
 .dg-board {
   background: var(--surface-2);
   border: 1px solid var(--hairline);
@@ -4170,9 +4533,24 @@ div.mc-match, div.mw-row { cursor: default; }
 .tp { scroll-margin-top: 100px; }
 .tp h3 { font-size: 15px; margin: 0; }
 .tp-period-caption { font-size: 12px; color: var(--text-muted); line-height: 1.6; margin: 5px 0 0; }
-.tp-form-button { border: 1px solid var(--hairline); width: 38px; height: 38px; border-radius: 50%; cursor: pointer; }
-.tp-form-button.tp-next-chip { border-radius: 19px; }
+.tp-form-button { border: 1px solid var(--hairline); width: 44px; height: 44px; border-radius: 50%; cursor: pointer; }
+.tp-form-button.tp-next-chip { border-radius: 22px; }
+/* Five 44px chips, the next-match chip and their gaps are 297px, inside the
+   328px column of a 360px phone; wrapping keeps narrower screens from overflowing. */
+.tp .tm-form { flex-wrap: wrap; }
 .tp-notice { color: var(--text-muted); font-size: 13px; line-height: 1.6; margin: 16px 0; }
+/* A partial-schedule notice with its Retry. Muted text on --surface-2 is 6.9:1,
+   the retry's --info-bright is 8.7:1 and its --info border 5.1:1. */
+.tp-notice-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 16px 0; padding: 8px 8px 8px 14px; background: var(--surface-2); border: 1px solid var(--hairline); border-left: 3px solid var(--info); border-radius: var(--radius-md); }
+.tp-notice-bar p { flex: 1 1 220px; margin: 0; color: var(--text-muted); font-size: 13px; line-height: 1.6; }
+.tp-retry { flex: none; min-height: 44px; min-width: 44px; padding: 0 18px; border: 1px solid var(--info); border-radius: var(--radius-sm); background: none; color: var(--info-bright); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; transition: background-color 0.15s var(--ease-out), color 0.15s var(--ease-out); }
+.tp-retry:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
+.tp-retry:disabled { cursor: progress; opacity: 0.6; }
+@media (prefers-reduced-motion: reduce) {
+  .tp-retry { transition: none; }
+}
+/* The newest result: a ring of the competition accent beyond the chip's border. */
+.tp-form-button--latest { border-color: var(--accent-bright); box-shadow: 0 0 0 2px var(--accent-bright); }
 .tp-comparison { margin: 24px 0; }
 .tp-comparison table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 14px; font-size: 13px; }
 .tp-comparison caption { caption-side: bottom; text-align: left; color: var(--text-muted); font-size: 12px; padding-top: 10px; }
@@ -4186,17 +4564,17 @@ div.mc-match, div.mw-row { cursor: default; }
 .tm .mc-team-name { white-space: normal; overflow-wrap: anywhere; }
 .tp-figures { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 12px 0 0; font-size: 13px; color: var(--text-muted); }
 .tp-figures strong { color: var(--text); font-variant-numeric: tabular-nums; }
-.tp-next-chip { width: auto; min-width: 38px; padding: 0 10px; border-style: dashed; background: none; color: var(--text); font-size: 12px; font-weight: 700; }
+.tp-next-chip { width: auto; min-width: 44px; padding: 0 10px; border-style: dashed; background: none; color: var(--text); font-size: 12px; font-weight: 700; }
 .tp-compare { margin-top: 14px; }
 .tp-compare summary { color: var(--accent-bright); cursor: pointer; padding: 10px 0; font-size: 13px; }
-.tp-next { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 14px 0 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; text-align: left; }
+.tp-next { display: inline-flex; flex-wrap: wrap; align-items: baseline; align-content: center; gap: 4px 10px; min-height: 44px; margin: 14px 0 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; text-align: left; }
 .tp-next:hover { color: var(--accent-bright); }
 .tp-next:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 3px; border-radius: 4px; }
 .tp-next-label, .tp-next-when { color: var(--text-muted); font-weight: 500; font-size: 13px; }
 .tm-next-mark { display: block; color: var(--accent-bright); font-size: 11px; font-weight: 700; margin-bottom: 2px; }
 .tp-definitions { color: var(--text-muted); font-size: 12px; line-height: 1.7; margin: 20px 0 0; max-width: 78ch; }
 .follow-team-button:focus-visible, .your-teams a:focus-visible, .your-teams-remove:focus-visible,
-.tp-form-button:focus-visible, .tp-compare summary:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 3px; }
+.tp-form-button:focus-visible, .tp-retry:focus-visible, .tp-compare summary:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 3px; }
 
 /* Standings form. The name and badges share a line while they fit and wrap
    without a media query when they don't, so no table gains a column. */
@@ -4357,10 +4735,48 @@ div.mc-match, div.mw-row { cursor: default; }
 .tsp-comp-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .tsp-card-name { font-size: 14px; font-weight: 600; line-height: 1.25; }
 .tsp-comp-season { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.tsp-grid.ts-search-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }
-.ts-result { display: flex; align-items: center; border-radius: 10px; background: var(--surface-2); }
-.ts-result .tsp-card { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.ts-result .follow-team-button { margin-right: 6px; padding: 4px 10px; font-size: 12px; }
+/* /teams: every card is a team link plus a one-tap follow. The 250px minimum
+   gives one column at 360px, two at 760px and three at 1440px, so a long club
+   name wraps to at most two lines beside the follow pill. */
+.tsp-grid.ts-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }
+.ts-result {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 8px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  transition: border-color 0.16s var(--ease-out), background-color 0.16s var(--ease-out);
+}
+.ts-result:hover { border-color: color-mix(in srgb, var(--accent) 52%, var(--border)); background: var(--surface-3); }
+/* The li is the card; the link inside only carries the name, so it drops the
+   border and hover fill .tsp-card draws on its own. */
+.ts-result .tsp-card,
+.ts-result .tsp-card:hover {
+  flex: 1;
+  align-self: stretch;
+  height: auto;
+  min-width: 0;
+  border-color: transparent;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+.ts-result .follow-team-button.ts-follow-compact {
+  flex: none;
+  min-width: 44px;
+  padding: 0 12px;
+  border-color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  transition: border-color 0.16s var(--ease-out), background-color 0.16s var(--ease-out), color 0.16s var(--ease-out);
+}
+.ts-result .follow-team-button.ts-follow-compact:hover { border-color: var(--accent-bright); }
+.ts-result .follow-team-button.ts-follow-compact[aria-pressed="true"] {
+  border-color: var(--accent-bright);
+  background: var(--accent-soft);
+}
 .tsp-all { margin-top: 22px; font-size: 13px; }
 .tsp-all a { color: var(--accent-bright); text-decoration: none; }
 .tsp-head--row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
@@ -4496,6 +4912,8 @@ div.mc-match, div.mw-row { cursor: default; }
   letter-spacing: -0.01em;
   color: var(--text);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* Twelve roundels do not fit a phone at a touchable size, so the row scrolls
    flat there; the phone's own nav already carries the dial. */
@@ -4507,7 +4925,7 @@ div.mc-match, div.mw-row { cursor: default; }
   .ts-arc-name { position: static; translate: none; max-width: none; margin: 6px 14px 0; text-align: left; font-size: 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ts-roundel { transition: none; }
+  .ts-roundel, .ts-result, .ts-result .follow-team-button.ts-follow-compact { transition: none; }
 }
 .ts-group { margin-top: 22px; }
 .ts-group-title {
@@ -5114,6 +5532,8 @@ div.mc-match, div.mw-row { cursor: default; }
 }
 @media (pointer: coarse) {
   .liguilla-bracket .bracket-mode, .liguilla-card input { min-height: 44px; }
+  /* Touch tablets are wider than the 640px phone bump on the replay button. */
+  .dg-pick, .dg-pick-more, .bracket-replay-btn { min-height: 44px; }
 }
 
 @media (forced-colors: active) {
@@ -5128,7 +5548,8 @@ div.mc-match, div.mw-row { cursor: default; }
   .mc-match,
   .md-card,
   .ll-card,
-  .tsp-card {
+  .tsp-card,
+  .ts-result {
     border-color: CanvasText;
   }
 }

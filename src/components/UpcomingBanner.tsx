@@ -12,10 +12,13 @@ import { useLocale, useTranslations } from '@/i18n/I18nProvider';
 export default function UpcomingBanner({ feed, rc }: { feed: BannerFeed; rc: CompetitionSeason }) {
   const locale = useLocale();
   const t = useTranslations();
+  // "Upcoming" is only honest while every match this week is still to come; once
+  // any has kicked off or finished the band is just the week.
+  const weekHeading = feed.matches.some((m) => m.state !== 'scheduled') ? 'upcoming.thisWeekMixed' : 'upcoming.thisWeek';
   return (
     <section id="live">
       <h2 className="section-label">
-        {feed.weekOnly ? t('upcoming.thisWeek') : t('upcoming.nextUp')}
+        {feed.weekOnly ? t(weekHeading) : t('upcoming.nextUp')}
       </h2>
       <MatchWheel
         hasSummary={supportsResource(rc.season, 'summary')}

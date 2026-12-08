@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import TeamsPage from '@/app/[locale]/teams/page';
 import CompetitionTeamsPage from '@/app/[locale]/c/[comp]/[season]/teams/page';
@@ -105,4 +105,112 @@ it('gives each América its own canonical search result and follow action in Spa
 it.each([['liga-mx-femenil', 'women'], ['liga-mx', 'men']])('opens team discovery from %s in its own category', async (comp, category) => {
   render(<I18nProvider locale="es">{await CompetitionTeamsPage({ params: { locale: 'es', comp, season: '2026-apertura' } })}</I18nProvider>);
   expect(screen.getByRole('link', { name: /Buscar/ }).getAttribute('href')).toBe('/es/teams?view=' + category);
+});
+
+it('offers a one-tap follow on every team card without searching and persists it', async () => {
+  render(await page({}));
+  expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('');
+  const follow = screen.getByRole('button', { name: /^Follow América, Liga MX$/ });
+  expect(screen.getByRole('button', { name: /^Follow América, Liga MX Femenil$/ })).toBeTruthy();
+  expect(screen.getByRole('button', { name: /^Follow Gotham FC$/ })).toBeTruthy();
+  expect(follow.textContent).toBe('Follow');
+  fireEvent.click(follow);
+  expect(screen.getByRole('button', { name: /^Following América, Liga MX\./ }).getAttribute('aria-pressed')).toBe('true');
+  expect(JSON.parse(window.localStorage.getItem(TEAM_FOLLOWS_KEY)!).teams).toEqual([
+    { teamId: 'mex-america', competitionId: 'liga-mx', name: 'América' },
+  ]);
+});
+
+it('makes the list item the card, with the follow beside the team link rather than inside it', async () => {
+  render(await page({}));
+  const item = screen.getByRole('link', { name: 'Gotham FC' }).closest('li')!;
+  expect(item.classList.contains('ts-result')).toBe(true);
+  expect(item.querySelectorAll('a').length).toBe(1);
+  expect(item.querySelector('button.ts-follow-compact')).toBeTruthy();
+  expect(document.querySelector('.tsp-grid')?.classList.contains('ts-grid')).toBe(true);
+});
+
+it('shows a storage notice while browsing, not only while searching', async () => {
+  window.localStorage.setItem(TEAM_FOLLOWS_KEY, '{broken');
+  render(await page({}));
+  expect(screen.getByRole('status').textContent).toMatch(/could not be read/);
+});
+
+const arcName = () => document.querySelector('.ts-arc-name')!.textContent;
+
+it('previews a competition name on hover and keyboard focus of its roundel and restores the selection on leave and blur', async () => {
+  render(await page({}));
+  const ligaMx = screen.getByRole('button', { name: 'Liga MX' });
+  const nwsl = screen.getByRole('button', { name: 'NWSL' });
+  const all = screen.getByRole('button', { name: 'All competitions' });
+  expect(arcName()).toBe('All competitions');
+  fireEvent.pointerEnter(ligaMx, { pointerType: 'mouse' });
+  expect(arcName()).toBe('Liga MX');
+  fireEvent.pointerLeave(ligaMx, { pointerType: 'mouse' });
+  expect(arcName()).toBe('All competitions');
+  act(() => nwsl.focus());
+  expect(arcName()).toBe('NWSL');
+  act(() => nwsl.blur());
+  expect(arcName()).toBe('All competitions');
+
+  fireEvent.click(ligaMx);
+  expect(arcName()).toBe('Liga MX');
+  fireEvent.pointerEnter(nwsl, { pointerType: 'mouse' });
+  expect(arcName()).toBe('NWSL');
+  fireEvent.pointerLeave(nwsl, { pointerType: 'mouse' });
+  expect(arcName()).toBe('Liga MX');
+  fireEvent.pointerEnter(all, { pointerType: 'mouse' });
+  expect(arcName()).toBe('All competitions');
+  fireEvent.pointerLeave(all, { pointerType: 'mouse' });
+  expect(arcName()).toBe('Liga MX');
+});
+
+it('keeps naming a keyboard-focused roundel after it is deselected, until focus leaves', async () => {
+  render(await page({}));
+  const ligaMx = screen.getByRole('button', { name: 'Liga MX' });
+  act(() => ligaMx.focus());
+  fireEvent.click(ligaMx);
+  expect(ligaMx.getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(ligaMx);
+  expect(ligaMx.getAttribute('aria-pressed')).toBe('false');
+  expect(document.activeElement).toBe(ligaMx);
+  expect(arcName()).toBe('Liga MX');
+  act(() => ligaMx.blur());
+  expect(arcName()).toBe('All competitions');
+});
+
+it('keeps naming a hovered roundel after a click deselects it, even though the click focused it, until the pointer leaves', async () => {
+  render(await page({}));
+  const ligaMx = screen.getByRole('button', { name: 'Liga MX' });
+  // A pointer click focuses the button but is not :focus-visible.
+  vi.spyOn(ligaMx, 'matches').mockReturnValue(false);
+  fireEvent.pointerEnter(ligaMx, { pointerType: 'mouse' });
+  act(() => ligaMx.focus());
+  fireEvent.click(ligaMx);
+  fireEvent.click(ligaMx);
+  expect(ligaMx.getAttribute('aria-pressed')).toBe('false');
+  expect(document.activeElement).toBe(ligaMx);
+  expect(arcName()).toBe('Liga MX');
+  fireEvent.pointerLeave(ligaMx, { pointerType: 'mouse' });
+  expect(arcName()).toBe('All competitions');
+});
+
+it('does not preview from the hover a touch tap emulates', async () => {
+  render(await page({}));
+  const ligaMx = screen.getByRole('button', { name: 'Liga MX' });
+  fireEvent.pointerEnter(ligaMx, { pointerType: 'touch' });
+  fireEvent.click(ligaMx);
+  fireEvent.click(ligaMx);
+  expect(ligaMx.getAttribute('aria-pressed')).toBe('false');
+  expect(arcName()).toBe('All competitions');
+});
+
+it.each([[true, 'auto'], [false, 'smooth']])('scrolls a picked roundel into view with reduced motion %s as %s', async (reduce, behavior) => {
+  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: reduce })));
+  render(await page({}));
+  const ligaMx = screen.getByRole('button', { name: 'Liga MX' });
+  const scrollIntoView = vi.fn();
+  ligaMx.scrollIntoView = scrollIntoView;
+  fireEvent.click(ligaMx);
+  expect(scrollIntoView).toHaveBeenCalledWith({ inline: 'center', block: 'nearest', behavior });
 });

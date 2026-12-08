@@ -12,6 +12,7 @@ import { collectionHref } from '@/i18n/pathnames';
 import { getTranslator } from '@/i18n/translate';
 import CompetitionMark from './CompetitionMark';
 import NavDial, { onPointerRelease, type DialItem } from './NavDial';
+import QuickJump, { QuickJumpTrigger } from './QuickJump';
 import {
   RAIL_REACH_EXPANDED,
   SCROLL_INTENT_PX,
@@ -745,6 +746,7 @@ export default function SiteNav() {
 
       <div className="sn-site">
         {browse(false)}
+        <QuickJumpTrigger />
       </div>
 
       {/* Two levels: the sections inside, the picked section's dial outside. */}
@@ -877,6 +879,8 @@ export default function SiteNav() {
         </button>
       </div>
     )}
+
+    <QuickJump />
     </>
   );
 }
