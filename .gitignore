@@ -6,6 +6,7 @@ node_modules/
 dist/
 build/
 *.tsbuildinfo
+.eslintcache
 .worktrees/
 
 # Claude Code agent worktrees — embedded git repos, never commit

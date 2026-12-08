@@ -7,12 +7,8 @@ import (
 )
 
 func TestResourceObservationPrivilegesAndSafeParticipationProjection(t *testing.T) {
-	dsn, owner := startPostgres(t)
+	dsn, owner := startMigratedPostgres(t)
 	ctx := context.Background()
-	if _, err := owner.Exec(ctx, golangMigrateLedger); err != nil {
-		t.Fatal(err)
-	}
-	applyAll(t, owner)
 	head, err := Latest()
 	if err != nil {
 		t.Fatal(err)
@@ -102,9 +98,8 @@ func TestResourceObservationPrivilegesAndSafeParticipationProjection(t *testing.
 }
 
 func TestPlayerResourceClocksDoNotTrustLegacyRefreshTimestamps(t *testing.T) {
-	dsn, owner := startPostgres(t)
+	dsn, owner := startMigratedPostgres(t)
 	ctx := context.Background()
-	applyAll(t, owner)
 	if _, err := owner.Exec(ctx, readMigration(t, "0028_resource_observation.down.sql")); err != nil {
 		t.Fatal(err)
 	}

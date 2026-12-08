@@ -1,5 +1,6 @@
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assertSha, planRelease, repository, services } from './production-policy.mjs';
 import { changedPaths, deployedBase, githubClient, paginate } from './production-release.mjs';
@@ -32,17 +33,162 @@ const FRONTEND_BACKEND_INPUTS = new Set([
   'backend/shared/source/testdata/world-cup-2002.json',
 ]);
 
-const BACKEND_SHARED_LIB_INPUTS = new Set([
-  'src/lib/readerResources.ts',
-  'src/lib/matchFreshness.ts',
-  'src/lib/providerUrls.ts',
-]);
-
 const BACKEND_ROOT_INPUTS = new Set([
   'package.json',
   'package-lock.json',
   'tsconfig.json',
 ]);
+
+const ARCHIVE_REPLAY_ENTRY = 'src/server/data/archivePlayer.test.ts';
+const LOCAL_EXTENSIONS = ['', '.ts', '.tsx', '.mts', '.js', '.mjs', '.json'];
+
+/**
+ * Strips JS/TS comments while preserving quoted string literals so URLs like
+ * `https://...` inside strings are untouched.
+ * @param {string} source
+ */
+function stripJsComments(source) {
+  let out = '';
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === "'" || ch === '"' || ch === '`') {
+      out += ch;
+      i++;
+      while (i < source.length) {
+        const cur = source[i];
+        out += cur;
+        i++;
+        if (cur === '\\' && i < source.length) {
+          out += source[i];
+          i++;
+          continue;
+        }
+        if (cur === ch) break;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < source.length && source[i] !== '\n') i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) {
+        if (source[i] === '\n') out += '\n';
+        i++;
+      }
+      i += 2;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/** @param {string} rootDir @param {string} fromFile @param {string} specifier */
+function resolveLocalSpecifier(rootDir, fromFile, specifier) {
+  let base;
+  if (specifier.startsWith('@/')) {
+    base = join(rootDir, 'src', specifier.slice(2));
+  } else if (specifier.startsWith('./') || specifier.startsWith('../')) {
+    base = resolve(dirname(join(rootDir, fromFile)), specifier);
+  } else {
+    return { local: false, resolved: null };
+  }
+  const candidates = [
+    ...LOCAL_EXTENSIONS.map(ext => `${base}${ext}`),
+    join(base, 'index.ts'),
+    join(base, 'index.tsx'),
+    join(base, 'index.js'),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) {
+      const rel = relative(rootDir, candidate).replace(/\\/g, '/');
+      if (!rel.startsWith('..')) return { local: true, resolved: rel };
+    }
+  }
+  return { local: true, resolved: null };
+}
+
+const IMPORT_SPECIFIER_RE = /(?:(?:import|export)\s+(?:type\s+)?(?:[^'"\n;]*?\s+from\s+)?|\bimport\s*\(\s*|new\s+URL\s*\(\s*)['"]([^'"]+)['"]/g;
+const NON_LITERAL_DYNAMIC_IMPORT_RE = /(?<![.\w$])import\s*\(\s*(?!['"])/;
+
+/**
+ * Walks the transitive local dependency graph of the website Vitest case invoked
+ * by `TestWorldCup2002ArchiveReader/website_slug`. Returns `complete: false` if
+ * any file cannot be read, any local specifier fails to resolve, or a non-literal
+ * dynamic `import(expr)` appears, allowing callers to fail closed.
+ * @param {string} [rootDir]
+ * @returns {{ paths: Set<string>, complete: boolean }}
+ */
+export function resolveBackendFrontendInputs(rootDir = process.cwd()) {
+  const root = resolve(rootDir);
+  /** @type {Set<string>} */
+  const paths = new Set();
+  const entryAbs = join(root, ARCHIVE_REPLAY_ENTRY);
+  if (!existsSync(entryAbs) || !statSync(entryAbs).isFile()) {
+    return { paths, complete: false };
+  }
+
+  let complete = true;
+  const queue = [ARCHIVE_REPLAY_ENTRY];
+  while (queue.length > 0) {
+    const rel = queue.shift();
+    if (!rel || paths.has(rel)) continue;
+    paths.add(rel);
+    if (rel.endsWith('.json')) continue;
+
+    let content;
+    try {
+      content = readFileSync(join(root, rel), 'utf8');
+    } catch {
+      complete = false;
+      continue;
+    }
+
+    const stripped = stripJsComments(content);
+    if (NON_LITERAL_DYNAMIC_IMPORT_RE.test(stripped)) {
+      complete = false;
+    }
+
+    for (const match of stripped.matchAll(IMPORT_SPECIFIER_RE)) {
+      const specifier = match[1];
+      if (!specifier) continue;
+      // Ignore `new URL('https://...')` or relative URLs that are not file imports
+      // unless paired with `import.meta.url`.
+      if (match[0].startsWith('new') && !stripped.slice(match.index, match.index + match[0].length + 40).includes('import.meta.url')) {
+        continue;
+      }
+      const { local, resolved } = resolveLocalSpecifier(root, rel, specifier);
+      if (!local) continue;
+      if (!resolved) {
+        complete = false;
+        continue;
+      }
+      if (!paths.has(resolved)) queue.push(resolved);
+    }
+  }
+
+  return { paths, complete };
+}
+
+/** @type {string | null} */
+let cachedInputsRoot = null;
+/** @type {{ paths: Set<string>, complete: boolean } | null} */
+let cachedBackendFrontendInputs = null;
+
+function defaultBackendFrontendInputs() {
+  const cwd = process.cwd();
+  if (cachedBackendFrontendInputs === null || cachedInputsRoot !== cwd) {
+    cachedInputsRoot = cwd;
+    cachedBackendFrontendInputs = resolveBackendFrontendInputs(cwd);
+  }
+  return cachedBackendFrontendInputs;
+}
 
 /** @param {string} path */
 export function isDocsOrNonCodePath(path) {
@@ -84,9 +230,11 @@ export function affectsFrontendTest(path) {
  * Returns true if changing `path` can affect the Go backend CI suite
  * (migrations up/down, `go test -race ./...`, `go vet ./...`, and the Go reader
  * website replay test `TestWorldCup2002ArchiveReader/website_slug`).
+ * Fails closed when the archivePlayer replay graph cannot be resolved completely.
  * @param {string} path
+ * @param {{ paths: Set<string>, complete: boolean }} [inputs]
  */
-export function affectsBackendTest(path) {
+export function affectsBackendTest(path, inputs) {
   if (isDocsOrNonCodePath(path)) return false;
   if (path.startsWith('backend/') ||
       path === '.github/workflows/ci.yml' ||
@@ -94,12 +242,25 @@ export function affectsBackendTest(path) {
       path.startsWith('infra/grafana/')) {
     return true;
   }
-  if (path.startsWith('src/server/data/') ||
-      path.startsWith('src/lib/telemetry/') ||
-      BACKEND_SHARED_LIB_INPUTS.has(path)) {
+  if (BACKEND_ROOT_INPUTS.has(path) || /^vitest\.config\./.test(path)) {
     return true;
   }
-  if (BACKEND_ROOT_INPUTS.has(path) || /^vitest\.config\./.test(path)) {
+  // Cross-language fixtures, contracts, and crosswalk directly read by Go tests.
+  if (path === 'src/server/data/teamCrosswalk.json') return true;
+  if (path.startsWith('src/server/data/__fixtures__/') && !/\.test\.[cm]?[jt]sx?$/.test(path)) {
+    return true;
+  }
+  if (path.startsWith('src/server/data/contracts/') && path.endsWith('.json')) {
+    return true;
+  }
+  const resolved = inputs && typeof inputs === 'object' && 'paths' in inputs
+    ? inputs
+    : defaultBackendFrontendInputs();
+  if (resolved.paths.has(path)) return true;
+  if (!resolved.complete && (
+      path.startsWith('src/server/data/') ||
+      path.startsWith('src/lib/') ||
+      path.startsWith('src/i18n/'))) {
     return true;
   }
   return false;

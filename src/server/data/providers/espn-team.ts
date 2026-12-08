@@ -1,5 +1,5 @@
 import type { Group, Match, PlayerSeasonStats, SquadPlayer, Team, TeamProfile, TeamRecord, TeamStanding } from '../types';
-import { en } from '@/i18n/messages/en';
+import { formatEnglishStandingIn } from '@/lib/englishStanding';
 import { mapState } from '../state';
 import type { CompetitionSeason, PlayoffFormat } from '../competitions';
 import { completeCollectionMetadata } from './espn-collection';
@@ -25,7 +25,7 @@ export function teamStandingFromTables(groups: Group[], teamId: string, leagueNa
     return {
       record: { summary: `${row.wins}-${row.draws}-${row.losses}`, gamesPlayed: row.played, points: row.points, goalDifference: row.goalDifference },
       standing: competition ? { rank: row.rank, competition } : null,
-      standingSummary: competition ? en['team.standingIn'](row.rank, competition) : null,
+      standingSummary: competition ? formatEnglishStandingIn(row.rank, competition) : null,
     };
   }
   return { record: null, standing: null, standingSummary: null };

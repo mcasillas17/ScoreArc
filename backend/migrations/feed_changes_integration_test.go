@@ -9,9 +9,8 @@ import (
 )
 
 func TestFeedChangeMigrationAndGrafanaBootstrap(t *testing.T) {
-	dsn, owner := startPostgres(t)
+	dsn, owner := startMigratedPostgres(t) // A fresh app database has no Grafana role yet.
 	ctx := context.Background()
-	applyAll(t, owner) // A fresh app database has no Grafana role yet.
 	grafanaSQL, err := os.ReadFile("../../infra/grafana/postgres.sql")
 	if err != nil {
 		t.Fatal(err)
