@@ -196,9 +196,11 @@ describe('Spanish team and news surfaces', () => {
     it.each([
       ['en', 'Group A', worldCup, '1st in Group A'],
       ['en', 'Eastern Conference', mls, '1st in Eastern Conference'],
-      ['es', 'Group A', worldCup, '1.º en Group A'],
-      ['es', 'Western Conference', mls, '1.º en Western Conference'],
-    ] as const)('keeps the group or conference name rather than the competition name (%s, %s)', (locale, table, competition, expected) => {
+      ['es', 'Group A', worldCup, '1.º en Grupo A'],
+      ['es', 'Eastern Conference', mls, '1.º en Conferencia Este'],
+      ['es', 'Western Conference', mls, '1.º en Conferencia Oeste'],
+      ['es', 'League C, Group B', { id: 'nations-league', name: 'CONCACAF Nations League' }, '1.º en Liga C, Grupo B'],
+    ] as const)('keeps and localizes the group or conference name rather than the competition name (%s, %s)', (locale, table, competition, expected) => {
       const html = renderToStaticMarkup(
         <TeamHeader profile={withStanding(table)} teamStyle="crest" locale={locale} competition={competition} />,
       );

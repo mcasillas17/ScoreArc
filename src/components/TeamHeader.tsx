@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
 import type { TeamProfile } from '@/server/data/types';
 import type { Competition, TeamStyle } from '@/server/data/competitions';
-import { standingCompetitionLabel } from '@/server/data/standingCompetition';
+import { localizeStandingTable, standingCompetitionLabel } from '@/server/data/standingCompetition';
 import type { Locale } from '@/i18n/config';
 import { getTranslator, type Translator } from '@/i18n/translate';
 import TeamBadge from './TeamBadge';
@@ -129,9 +129,12 @@ export default function TeamHeader(
                 ? t(
                     'team.standingIn',
                     profile.standing.rank,
-                    competition
-                      ? standingCompetitionLabel(profile.standing.competition, competition)
-                      : profile.standing.competition,
+                    localizeStandingTable(
+                      competition
+                        ? standingCompetitionLabel(profile.standing.competition, competition)
+                        : profile.standing.competition,
+                      t,
+                    ),
                   )
                 : profile.standingSummary}
             </span>

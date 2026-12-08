@@ -127,9 +127,10 @@ describe('Team page header and schedule notice', () => {
 
   it.each([
     ['en', 'world-cup', '2026', 'nat-mex', 'Group A', '1st in Group A'],
-    ['es', 'world-cup', '2026', 'nat-mex', 'Group A', '1.º en Group A'],
+    ['es', 'world-cup', '2026', 'nat-mex', 'Group A', '1.º en Grupo A'],
     ['en', 'mls', '2026', 'can-cf-montreal', 'Eastern Conference', '1st in Eastern Conference'],
-  ] as const)('keeps the group or conference name as the standing label (%s %s)', async (locale, comp, season, teamId, table, expected) => {
+    ['es', 'mls', '2026', 'can-cf-montreal', 'Eastern Conference', '1.º en Conferencia Este'],
+  ] as const)('keeps and localizes the group or conference name as the standing label (%s %s)', async (locale, comp, season, teamId, table, expected) => {
     const html = await render(locale, {
       ...profile,
       standing: { rank: 1, competition: table },

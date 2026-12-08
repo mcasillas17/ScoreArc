@@ -1,3 +1,4 @@
+import type { Translator } from '@/i18n/translate';
 import type { Competition } from './competitions';
 
 /**
@@ -26,6 +27,9 @@ const PROVIDER_LEAGUE_LABELS: Readonly<Record<string, readonly string[]>> = {
 
 const key = (label: string) => label.trim().toLowerCase();
 
+const GROUP_LABEL = /^group\s+(.+)$/i;
+const LEAGUE_GROUP_LABEL = /^league\s+([a-z0-9]+),\s*group\s+(.+)$/i;
+
 /** The competition's own display name for a raw provider league label, else the label unchanged. */
 export function standingCompetitionLabel(
   label: string,
@@ -33,4 +37,17 @@ export function standingCompetitionLabel(
 ): string {
   const aliases = PROVIDER_LEAGUE_LABELS[competition.id];
   return aliases?.some((alias) => key(alias) === key(label)) ? competition.name : label;
+}
+
+/** Localizes known English group and conference table names from ESPN/reader into the active locale. */
+export function localizeStandingTable(label: string, t: Translator): string {
+  const trimmed = label.trim();
+  const normalized = trimmed.toLowerCase();
+  if (normalized === 'eastern conference') return t('standing.easternConference');
+  if (normalized === 'western conference') return t('standing.westernConference');
+  const leagueGroup = LEAGUE_GROUP_LABEL.exec(trimmed);
+  if (leagueGroup) return t('standing.leagueGroup', leagueGroup[1], leagueGroup[2].trim());
+  const group = GROUP_LABEL.exec(trimmed);
+  if (group) return t('group.name', group[1].trim());
+  return label;
 }
