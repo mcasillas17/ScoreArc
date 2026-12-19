@@ -58,10 +58,13 @@ To avoid redundant CI minutes without weakening release verification,
 `scripts/ci-plan.mjs` plans each run fail-closed:
 
 - **Pull requests** diff `HEAD^1..HEAD` against the audited cross-boundary
-  dependency map so docs-only PRs skip both suites, UI-only PRs skip
-  Go+Postgres, and Go-only PRs skip Next.js. Cross-boundary files (including
-  `src/server/data/**`, `backend/config/**`, `backend/reader/openapi.yaml`,
-  Dockerfiles, `fly.toml`, `package*.json`, and `ci.yml`) run both suites.
+  dependency map so docs-only PRs skip both suites, UI-only PRs (including
+  frontend-only `src/server/data/**` helpers not imported by the Go archive
+  replay) skip Go+Postgres, and Go-only PRs skip Next.js. Cross-boundary files
+  (Go-read fixtures/contracts/crosswalk under `src/server/data/`, the transitive
+  import graph of `src/server/data/archivePlayer.test.ts` resolved fail-closed,
+  `backend/config/**`, `backend/reader/openapi.yaml`, Dockerfiles, `fly.toml`,
+  `package*.json`, and `ci.yml`) run both suites.
 - **Pushes to `main`** reuse a same-repository merged PR's recent (`<=24h`)
   green `test` run only when the cryptographic Git tree SHA matches
   `HEAD^{tree}`, `HEAD^1` matches `pr.base.sha` with `behind_by == 0`, no

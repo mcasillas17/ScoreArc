@@ -88,14 +88,13 @@ func newIntegrationStoreThrough(t *testing.T, lastMigration string) (*Store, *pg
 func historicalPostgres(t *testing.T, lastMigration string) (string, int) {
 	t.Helper()
 	ctx := context.Background()
-	container, err := postgrescontainer.Run(
-		ctx,
-		"postgres:16-alpine",
+	opts := append([]testcontainers.ContainerCustomizer{
 		postgrescontainer.WithDatabase("scorearc"),
 		postgrescontainer.WithUsername("scorearc_admin"),
 		postgrescontainer.WithPassword("scorearc_admin"),
 		postgrescontainer.BasicWaitStrategies(),
-	)
+	}, pgtest.FastOptions()...)
+	container, err := postgrescontainer.Run(ctx, "postgres:16-alpine", opts...)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}
